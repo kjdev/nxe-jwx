@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Log a warning when an HMAC (HS256/HS384/HS512) key is shorter than the
+  digest output required by RFC 7518 section 3.2.
+  Verification still proceeds, so existing short keys keep working.
+
 ## [0.4.0] - 2026-09-04
 
 ### Added
