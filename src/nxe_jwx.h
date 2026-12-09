@@ -31,14 +31,6 @@
 #include <nxe_json.h>
 
 
-/* === Library version === */
-
-#define NXE_JWX_VERSION_MAJOR   0
-#define NXE_JWX_VERSION_MINOR   1
-#define NXE_JWX_VERSION_PATCH   0
-#define NXE_JWX_VERSION         "0.1.0"
-
-
 /* === DoS / size limits === */
 /*
  * These values are shared across all upstream modules (nginx-auth-gate,
