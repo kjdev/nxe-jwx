@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-10
+
 ### Removed
 
 - Remove the `NXE_JWX_VERSION`, `NXE_JWX_VERSION_MAJOR`,
