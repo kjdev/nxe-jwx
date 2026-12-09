@@ -435,8 +435,22 @@ nxe_jwx_verify_with_key(const struct nxe_jwx_key_s *k,
 
 #if (NXE_JWX_HAVE_HMAC)
     case NXE_JWX_ALG_FAMILY_HMAC:
+    {
+        const EVP_MD *md = EVP_get_digestbyname(alg->digest);
+
+        /* RFC 7518 3.2 requires a key at least as long as the hash output.
+         * Warn only: existing deployments with shorter keys must keep
+         * working. */
+        if (md != NULL && k->hmac_secret.len < (size_t) EVP_MD_size(md)) {
+            ngx_log_error(NGX_LOG_WARN, nxe_jwx_log(pool), 0,
+                          "nxe_jwx: %s key is %uz bytes, shorter than the "
+                          "%d bytes required by RFC 7518 section 3.2",
+                          alg->name, k->hmac_secret.len, EVP_MD_size(md));
+        }
+
         return nxe_jwx_hmac_verify(&k->hmac_secret, alg->digest,
                                    signing_input, signature);
+    }
 #endif
     }
 
