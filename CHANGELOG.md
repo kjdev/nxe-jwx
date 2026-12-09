@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Removed
+
+- Remove the `NXE_JWX_VERSION`, `NXE_JWX_VERSION_MAJOR`,
+  `NXE_JWX_VERSION_MINOR` and `NXE_JWX_VERSION_PATCH` macros
+  - They had stayed at 0.1.0 and no longer matched the release tags.
+    The release tag is the single source of the library version
+
 ## [0.4.1] - 2026-12-10
 
 ### Changed
