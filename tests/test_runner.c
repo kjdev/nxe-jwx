@@ -3144,6 +3144,48 @@ TEST(jwe_rsa_public_only_malformed_skipped){
 }
 
 
+TEST(jwe_rsa_decode_claims){
+    static const u_char pt[] = "{\"sub\":\"alice\",\"n\":1}";
+    static const u_char arr[] = "[1,2]";
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    ngx_str_t tok, plain, sub;
+    nxe_jwx_jwks_t *ks;
+    nxe_jwx_token_t *jwt;
+
+    ASSERT(pkey != NULL);
+    tok = test_jwe_build("RSA-OAEP-256", "A128GCM", "k1", NULL, 0, pkey, pt,
+                         sizeof(pt) - 1, pool);
+    ASSERT(tok.len > 0);
+    ks = jwe_rsa_keyset(pool, pkey, "k1");
+    ASSERT(ks != NULL);
+
+    ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, pool, &jwt, &plain), NGX_OK);
+    ASSERT(jwt != NULL);
+    ASSERT_EQ_INT(nxe_jwx_claims_get_string(nxe_jwx_token_payload(jwt), "sub",
+                                            &sub), NGX_OK);
+    ASSERT_EQ_INT((int) sub.len, 5);
+    ASSERT(memcmp(sub.data, "alice", 5) == 0);
+    ASSERT_STR_EQ(nxe_jwx_token_kid(jwt), "k1");
+    ASSERT_EQ_INT((int) plain.len, (int) (sizeof(pt) - 1));
+
+    /* plaintext is optional */
+    ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, pool, &jwt, NULL), NGX_OK);
+    ASSERT(jwt != NULL);
+
+    /* non-object payload is rejected */
+    tok = test_jwe_build("RSA-OAEP-256", "A128GCM", "k1", NULL, 0, pkey, arr,
+                         sizeof(arr) - 1, pool);
+    ASSERT(tok.len > 0);
+    ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, pool, &jwt, &plain),
+                  NGX_DECLINED);
+    ASSERT(jwt == NULL);
+    ASSERT(plain.data == NULL && plain.len == 0);
+    nxe_jwx_jwks_free(ks);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
 #if (NXE_JWX_HAVE_HMAC)
 
 TEST(jwe_tamper_rejected){
@@ -3384,6 +3426,46 @@ TEST(jwe_malformed_rejected){
     nxe_jwx_jwks_free(rks);
     nxe_jwx_jwks_free(ks);
     EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
+TEST(jwe_decode_claims){
+    static const u_char pt[] = "{\"sub\":\"alice\",\"n\":1}";
+    static const u_char arr[] = "[1,2]";
+    ngx_str_t tok, plain, sub;
+    nxe_jwx_jwks_t *ks;
+    nxe_jwx_token_t *jwt;
+
+    tok = test_jwe_build("dir", "A128GCM", "k1", jwe_secret, 16, NULL,
+                         pt, sizeof(pt) - 1, pool);
+    ks = jwe_oct_keyset(pool, jwe_secret, 16, "k1", NULL);
+    ASSERT(ks != NULL);
+
+    ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, pool, &jwt, &plain), NGX_OK);
+    ASSERT(jwt != NULL);
+    ASSERT_EQ_INT(nxe_jwx_claims_get_string(nxe_jwx_token_payload(jwt), "sub",
+                                            &sub), NGX_OK);
+    ASSERT_EQ_INT((int) sub.len, 5);
+    ASSERT(memcmp(sub.data, "alice", 5) == 0);
+    ASSERT_STR_EQ(nxe_jwx_token_kid(jwt), "k1");
+    ASSERT_EQ_INT((int) plain.len, (int) (sizeof(pt) - 1));
+
+    /* plaintext is optional */
+    ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, pool, &jwt, NULL), NGX_OK);
+    ASSERT(jwt != NULL);
+
+    /* non-object payload is rejected */
+    tok = test_jwe_build("dir", "A128GCM", "k1", jwe_secret, 16, NULL,
+                         arr, sizeof(arr) - 1, pool);
+    ASSERT(tok.len > 0);
+    ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, &plain), NGX_OK);
+    ASSERT_EQ_INT((int) plain.len, (int) (sizeof(arr) - 1));
+    ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, pool, &jwt, &plain),
+                  NGX_DECLINED);
+    ASSERT(jwt == NULL);
+    ASSERT(plain.data == NULL && plain.len == 0);
+    nxe_jwx_jwks_free(ks);
     return 0;
 }
 
@@ -4677,6 +4759,7 @@ main(void)
     RUN(jwe_gcm_empty_plaintext_ok);
     RUN(jwe_rsa_malformed_rejected);
     RUN(jwe_rsa_public_only_malformed_skipped);
+    RUN(jwe_rsa_decode_claims);
 #if !(NXE_JWX_HAVE_HMAC)
     RUN(jwe_oct_algs_rejected_without_hmac);
 #endif
@@ -4696,6 +4779,9 @@ main(void)
 #endif
 #if (NXE_JWX_HAVE_HMAC)
     RUN(jwe_malformed_rejected);
+#endif
+#if (NXE_JWX_HAVE_HMAC)
+    RUN(jwe_decode_claims);
 #endif
     RUN(jws_kid_match_pins_to_that_key);
     RUN(jws_kty_mismatch);
