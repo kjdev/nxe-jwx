@@ -58,6 +58,7 @@ typedef struct nxe_jwx_jwks_s nxe_jwx_jwks_t;       /* parsed JWKS */
 #include "nxe_jwx_decode.h"
 #include "nxe_jwx_jwks.h"
 #include "nxe_jwx_jws.h"
+#include "nxe_jwx_jwe.h"
 #include "nxe_jwx_claims.h"
 
 
