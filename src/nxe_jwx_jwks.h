@@ -43,6 +43,41 @@ nxe_jwx_jwks_t *nxe_jwx_jwks_parse(const ngx_str_t *jwks_json,
 
 
 /*
+ * Parse a JWKS document into a keyset for JWE decryption.
+ *
+ * The document format and DoS limits match nxe_jwx_jwks_parse, but the
+ * selection differs from the verification keyset (an oct key without
+ * "use" is kept by both):
+ *   - RSA keys are kept only when they carry the private exponent "d"
+ *     (the CRT parameters p, q, dp, dq, qi are optional, all-or-none).
+ *     Public-only RSA keys cannot decrypt and are skipped.
+ *   - oct keys (kty=oct) are kept [only if NXE_JWX_HAVE_HMAC].
+ *   - EC and OKP keys are skipped: no supported JWE key management
+ *     algorithm uses them.
+ *   - Keys with use="sig" are skipped; use="enc" and an absent "use"
+ *     are kept.
+ *
+ * A JWK "alg" that is present but empty or not a string skips the key.
+ * JWK fields must be unpadded base64url; anything else rejects the
+ * whole document.
+ *
+ * Private members (d and the CRT values) are copied out of the parsed
+ * JSON tree by the key import, but the tree itself is released by
+ * nxe_json_free(), which does not cleanse the strings it owns.  Copies
+ * of those members therefore remain in freed process memory.
+ *
+ * Keep the two keysets separate: a keyset returned here holds private
+ * key material.  nxe_jwx_jws_verify() and the detached verifiers
+ * (nxe_jwx_jwks_verify_raw / _by_kid) return NGX_DECLINED for it.
+ *
+ * Returns NULL if the document fails any hard constraint or yields zero
+ * usable keys.  Errors are logged via pool->log.
+ */
+nxe_jwx_jwks_t *nxe_jwx_jwks_parse_enc(const ngx_str_t *jwks_json,
+    ngx_pool_t *pool);
+
+
+/*
  * Parse a key-value style document of the form
  *   { "kid1": "<PEM>", "kid2": "<PEM>", ... }
  *

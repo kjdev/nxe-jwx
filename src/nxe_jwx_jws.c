@@ -476,6 +476,10 @@ nxe_jwx_jws_verify(const nxe_jwx_token_t *token, const nxe_jwx_jwks_t *jwks,
     }
     log = nxe_jwx_log(pool);
 
+    if (nxe_jwx_jwks_for_enc(jwks)) {
+        return NGX_DECLINED;
+    }
+
     alg_str = nxe_jwx_token_alg(token);
     if (alg_str == NULL || alg_str->len == 0) {
         ngx_log_error(NGX_LOG_ERR, log, 0, "nxe_jwx: token has no alg");
@@ -696,7 +700,7 @@ nxe_jwx_jwks_verify_raw(const nxe_jwx_jwks_t *jwks, const ngx_str_t *keyid,
         return NGX_ERROR;
     }
 
-    if (sig->len == 0) {
+    if (sig->len == 0 || nxe_jwx_jwks_for_enc(jwks)) {
         return NGX_DECLINED;
     }
 
@@ -722,7 +726,7 @@ nxe_jwx_jwks_verify_raw_by_kid(const nxe_jwx_jwks_t *jwks,
         return NGX_ERROR;
     }
 
-    if (sig->len == 0) {
+    if (sig->len == 0 || nxe_jwx_jwks_for_enc(jwks)) {
         return NGX_DECLINED;
     }
 

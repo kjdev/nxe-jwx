@@ -99,6 +99,8 @@ struct nxe_jwx_key_s {
 
 
 ngx_uint_t            nxe_jwx_jwks_size_internal(const nxe_jwx_jwks_t *jwks);
+/* 1 for a keyset from nxe_jwx_jwks_parse_enc(); the verifiers refuse it. */
+ngx_flag_t            nxe_jwx_jwks_for_enc(const nxe_jwx_jwks_t *jwks);
 struct nxe_jwx_key_s *nxe_jwx_jwks_key_at(const nxe_jwx_jwks_t *jwks,
     ngx_uint_t i);
 
