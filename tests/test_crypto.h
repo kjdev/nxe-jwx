@@ -55,6 +55,9 @@ EVP_PKEY *test_gen_ed25519(void);
  */
 ngx_str_t test_jwk_rsa(EVP_PKEY *pkey, const char *kid, const char *alg,
     ngx_pool_t *pool);
+/* Private RSA JWK (n,e,d and, if with_crt, p,q,dp,dq,qi); kid/use may be NULL. */
+ngx_str_t test_jwk_rsa_private(EVP_PKEY *pkey, const char *kid,
+    const char *use, int with_crt, ngx_pool_t *pool);
 ngx_str_t test_jwk_ec(EVP_PKEY *pkey, const char *crv, size_t coord_len,
     const char *kid, const char *alg, ngx_pool_t *pool);
 ngx_str_t test_jwk_okp(EVP_PKEY *pkey, const char *crv, size_t key_len,

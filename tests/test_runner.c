@@ -2458,6 +2458,102 @@ TEST(jwks_use_enc_skipped){
 }
 
 
+#define enc_doc(j, n) test_jwks_build((j), (n), pool)
+
+TEST(jwks_enc_rsa_private_crt_ok){
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    ngx_str_t jwk, doc;
+    nxe_jwx_jwks_t *ks;
+
+    ASSERT(pkey != NULL);
+    jwk = test_jwk_rsa_private(pkey, "k1", "enc", 1, pool);
+    ASSERT(jwk.len > 0);
+    doc = enc_doc(&jwk, 1);
+    ks = nxe_jwx_jwks_parse_enc(&doc, pool);
+    ASSERT(ks != NULL);
+    ASSERT_EQ_INT(nxe_jwx_jwks_count(ks), 1);
+    nxe_jwx_jwks_free(ks);
+    /* verify keyset rejects an enc-only document */
+    ASSERT(nxe_jwx_jwks_parse(&doc, pool) == NULL);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
+TEST(jwks_enc_rsa_private_no_crt_ok){
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    ngx_str_t jwk, doc;
+    nxe_jwx_jwks_t *ks;
+
+    ASSERT(pkey != NULL);
+    jwk = test_jwk_rsa_private(pkey, NULL, NULL, 0, pool);
+    doc = enc_doc(&jwk, 1);
+    ks = nxe_jwx_jwks_parse_enc(&doc, pool);
+    ASSERT(ks != NULL);
+    ASSERT_EQ_INT(nxe_jwx_jwks_count(ks), 1);
+    nxe_jwx_jwks_free(ks);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
+TEST(jwks_enc_public_only_rejected){
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    ngx_str_t jwk = test_jwk_rsa(pkey, "k1", "RSA-OAEP", pool);
+    ngx_str_t doc = enc_doc(&jwk, 1);
+
+    ASSERT(nxe_jwx_jwks_parse_enc(&doc, pool) == NULL);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
+TEST(jwks_enc_use_sig_skipped){
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    ngx_str_t jwk = test_jwk_rsa_private(pkey, "k1", "sig", 1, pool);
+    ngx_str_t doc = enc_doc(&jwk, 1);
+
+    ASSERT(nxe_jwx_jwks_parse_enc(&doc, pool) == NULL);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
+TEST(jwks_enc_ec_skipped_rsa_kept){
+    EVP_PKEY *rsa = test_gen_rsa(2048);
+    EVP_PKEY *ec = test_gen_ec(NID_X9_62_prime256v1);
+    ngx_str_t jwks[2];
+    ngx_str_t doc;
+    nxe_jwx_jwks_t *ks;
+
+    ASSERT(rsa != NULL && ec != NULL);
+    jwks[0] = test_jwk_ec(ec, "P-256", 32, "e1", NULL, pool);
+    jwks[1] = test_jwk_rsa_private(rsa, "r1", NULL, 1, pool);
+    doc = enc_doc(jwks, 2);
+    ks = nxe_jwx_jwks_parse_enc(&doc, pool);
+    ASSERT(ks != NULL);
+    ASSERT_EQ_INT(nxe_jwx_jwks_count(ks), 1);
+    nxe_jwx_jwks_free(ks);
+    EVP_PKEY_free(rsa);
+    EVP_PKEY_free(ec);
+    return 0;
+}
+
+
+TEST(jwks_enc_oct_kept){
+    static const u_char secret[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+                                       13, 14, 15, 16 };
+    ngx_str_t jwk = test_jwk_oct(secret, 16, "s1", NULL, pool);
+    ngx_str_t doc = enc_doc(&jwk, 1);
+    nxe_jwx_jwks_t *ks = nxe_jwx_jwks_parse_enc(&doc, pool);
+
+    ASSERT(ks != NULL);
+    ASSERT_EQ_INT(nxe_jwx_jwks_count(ks), 1);
+    nxe_jwx_jwks_free(ks);
+    return 0;
+}
+
+
 TEST(jws_kid_match_pins_to_that_key){
     /*
      * kid-strict policy: when the kid matches a key but its signature
@@ -3672,6 +3768,12 @@ main(void)
     RUN(jws_kid_mismatch_with_other_kid_only_rejected);
     RUN(jws_alg_pinned_in_jwk);
     RUN(jwks_use_enc_skipped);
+    RUN(jwks_enc_rsa_private_crt_ok);
+    RUN(jwks_enc_rsa_private_no_crt_ok);
+    RUN(jwks_enc_public_only_rejected);
+    RUN(jwks_enc_use_sig_skipped);
+    RUN(jwks_enc_ec_skipped_rsa_kept);
+    RUN(jwks_enc_oct_kept);
     RUN(jws_kid_match_pins_to_that_key);
     RUN(jws_kty_mismatch);
     RUN(jws_ec_curve_mismatch);

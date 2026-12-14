@@ -321,6 +321,90 @@ test_jwk_rsa(EVP_PKEY *pkey, const char *kid, const char *alg,
 }
 
 
+ngx_str_t
+test_jwk_rsa_private(EVP_PKEY *pkey, const char *kid, const char *use,
+    int with_crt, ngx_pool_t *pool)
+{
+    ngx_str_t empty = { 0, NULL };
+    ngx_str_t part[8];
+    BIGNUM *bn[8] = { NULL };
+    static const char *names[8] = { "n", "e", "d", "p", "q", "dp", "dq",
+                                    "qi" };
+    int i, rc = 0;
+    ngx_str_t out;
+    u_char *buf, *w;
+    size_t total = 64;
+
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+    static const char *pn[8] = { OSSL_PKEY_PARAM_RSA_N, OSSL_PKEY_PARAM_RSA_E,
+                                 OSSL_PKEY_PARAM_RSA_D,
+                                 OSSL_PKEY_PARAM_RSA_FACTOR1,
+                                 OSSL_PKEY_PARAM_RSA_FACTOR2,
+                                 OSSL_PKEY_PARAM_RSA_EXPONENT1,
+                                 OSSL_PKEY_PARAM_RSA_EXPONENT2,
+                                 OSSL_PKEY_PARAM_RSA_COEFFICIENT1 };
+    for (i = 0; i < 8; i++) {
+        if (EVP_PKEY_get_bn_param(pkey, pn[i], &bn[i]) <= 0) {
+            goto done;
+        }
+    }
+#else
+    {
+        const RSA *rsa = EVP_PKEY_get0_RSA(pkey);
+        const BIGNUM *c[8];
+        if (rsa == NULL) {
+            return empty;
+        }
+        RSA_get0_key(rsa, &c[0], &c[1], &c[2]);
+        RSA_get0_factors(rsa, &c[3], &c[4]);
+        RSA_get0_crt_params(rsa, &c[5], &c[6], &c[7]);
+        for (i = 0; i < 8; i++) {
+            bn[i] = BN_dup(c[i]);
+        }
+    }
+#endif
+    for (i = 0; i < 8; i++) {
+        if (i > 2 && !with_crt) {
+            part[i].len = 0;
+            continue;
+        }
+        part[i] = extract_bn_b64url(bn[i], pool);
+        if (part[i].len == 0) {
+            goto done;
+        }
+        total += part[i].len + 8;
+    }
+    buf = ngx_pnalloc(pool, total + (kid ? ngx_strlen(kid) : 0)
+                      + (use ? ngx_strlen(use) : 0));
+    if (buf == NULL) {
+        goto done;
+    }
+    w = buf + sprintf((char *) buf, "{\"kty\":\"RSA\"");
+    if (kid) {
+        w += sprintf((char *) w, ",\"kid\":\"%s\"", kid);
+    }
+    if (use) {
+        w += sprintf((char *) w, ",\"use\":\"%s\"", use);
+    }
+    for (i = 0; i < 8; i++) {
+        if (part[i].len == 0) {
+            continue;
+        }
+        w += sprintf((char *) w, ",\"%s\":\"%.*s\"", names[i],
+                     (int) part[i].len, part[i].data);
+    }
+    *w++ = '}';
+    out.data = buf;
+    out.len = (size_t) (w - buf);
+    rc = 1;
+done:
+    for (i = 0; i < 8; i++) {
+        BN_clear_free(bn[i]);
+    }
+    return rc ? out : empty;
+}
+
+
 static int
 ec_pub_xy(EVP_PKEY *pkey, size_t coord_len, u_char *x_out, u_char *y_out)
 {
