@@ -1,6 +1,7 @@
 /tests/test_runner
 /tests/test_runner_asan
 /tests/test_runner_cov
+/tests/test_runner_nohmac
 /tests/*.gcno
 /tests/*.gcda
 /tests/*.gcov

@@ -16,6 +16,7 @@ SRCS = test_runner.c \
        ../src/nxe_jwx_decode.c \
        ../src/nxe_jwx_jwks.c \
        ../src/nxe_jwx_jws.c \
+       ../src/nxe_jwx_jwe.c \
        ../src/nxe_jwx_claims.c \
        ../src/nxe_jwx_thumbprint.c
 
@@ -32,6 +33,13 @@ test_runner_cov: $(SRCS)
 test: test_runner
 	./test_runner
 
+# Build without NXE_JWX_HAVE_HMAC: public-key-only configuration, where
+# JWE is limited to RSA-OAEP.
+test-nohmac: $(SRCS)
+	$(CC) $(filter-out -DNXE_JWX_HAVE_HMAC=1,$(CFLAGS)) -UNXE_JWX_HAVE_HMAC \
+		-o test_runner_nohmac $(SRCS) $(LDFLAGS)
+	./test_runner_nohmac
+
 test-asan: test_runner_asan
 	./test_runner_asan
 
@@ -45,6 +53,6 @@ test-cov: test_runner_cov
 		       /^Lines executed:/ && file { print file; print $$0; file="" }'
 
 clean:
-	rm -f test_runner test_runner_asan test_runner_cov *.gcno *.gcda *.gcov
+	rm -f test_runner test_runner_asan test_runner_cov test_runner_nohmac *.gcno *.gcda *.gcov
 
 .PHONY: test test-asan test-cov clean

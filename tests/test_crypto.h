@@ -66,6 +66,18 @@ ngx_str_t test_jwk_oct(const u_char *secret, size_t len, const char *kid,
     const char *alg, ngx_pool_t *pool);
 
 
+/*
+ * Build a JWE compact token.  `kek` (oct) serves dir / A*KW / A*GCMKW;
+ * `rsa_pub` serves RSA-OAEP*.  Returns an empty string on failure.
+ */
+/* Raw members (e.g. ",\"zip\":\"DEF\"") appended to the protected header. */
+extern const char *test_jwe_extra_hdr;
+
+ngx_str_t test_jwe_build(const char *alg, const char *enc, const char *kid,
+    const u_char *kek, size_t kek_len, EVP_PKEY *rsa_pub,
+    const u_char *pt, size_t pt_len, ngx_pool_t *pool);
+
+
 /* Wrap one or more JWKs in a JWKS document {"keys":[...]}. */
 ngx_str_t test_jwks_build(const ngx_str_t *jwks, size_t njwks,
     ngx_pool_t *pool);
