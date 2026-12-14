@@ -7,6 +7,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Add `nxe_jwx_jwks_parse_enc()` for decryption keysets with RSA private
+  and oct keys
+  - Key selection differs from the verification keyset: RSA keys are
+    kept only with the private exponent, oct keys only when
+    `NXE_JWX_HAVE_HMAC` is set, and `use="sig"` keys are skipped.
+    An oct key without `use` is kept by both parsers, so the two
+    keysets can share keys
+  - A key whose `alg` is present but empty or not a string is skipped
+  - The private exponent and CRT values stay in the memory of the
+    parsed JSON tree, which `nxe_json_free()` does not cleanse
+  - An RSA key is skipped when the checks detect that its private
+    exponent does not match `n` and `e`, or that its `dp`, `dq` and `qi`
+    do not match `p`, `q` and `d`, instead of loading and then failing
+    at decryption
+  - With `p` and `q` the check is exact; without them it probes fixed
+    and random bases, so a mismatch the probes detect is rejected but
+    passing them does not prove that `d` is consistent
+  - The returned keyset holds private key material and must not be
+    passed to `nxe_jwx_jws_verify()`
+
+- Add JWE compact decryption for GCM and CBC-HS with dir, KW, GCMKW and
+  RSA-OAEP
+  - `nxe_jwx_jwe_decrypt()` supports `A*GCM` and `A*CBC-HS*` content
+    encryption with `dir`, `A*KW`, `A*GCMKW` and `RSA-OAEP*` key
+    management; `RSA1_5`, `ECDH-ES*`, `PBES2-*`, `zip` and `crit` are
+    rejected
+  - `dir`, `A*KW` and `A*GCMKW` need oct keys and are available only
+    with `NXE_JWX_HAVE_HMAC`; `RSA-OAEP*` works in every build
+  - Key selection is kid-strict like `nxe_jwx_jws_verify()`, CBC-HS
+    verifies the MAC before decrypting, and token or key rejection
+    collapses to `NGX_DECLINED`; internal failures such as allocation
+    errors and RSA-OAEP context setup failures return `NGX_ERROR`,
+    except that an allocation failure while
+    parsing the JWE header JSON is also reported as `NGX_DECLINED`
+
+- Add `nxe_jwx_jwe_decode()` to decrypt a JWE into a decoded token
+  - Exposes the JWE header and the decrypted claims through the
+    `nxe_jwx_token_*` accessors when the plaintext is a JSON object
+  - The token has no signature; a nested JWT (`cty: JWT`) is rejected
+    and must go through `nxe_jwx_jwe_decrypt()` instead
+
+### Changed
+
+- Reject JWK base64url fields with padding or trailing bytes
+  - `nxe_jwx_jwks_parse()` and `nxe_jwx_jwks_parse_enc()` now return
+    `NULL` for the whole document when a key member such as `n`, `e`,
+    `x`, `y` or `d` that the selected parser decodes contains `=` or any
+    character outside the unpadded base64url alphabet, as RFC 7515
+    requires; members of entries skipped before decoding are not checked.
+    Previously the decoder stopped at the first `=` and loaded the key,
+    so a JWKS with padded members that used to work is now rejected
+
 ## [0.5.0] - 2026-12-10
 
 ### Removed
