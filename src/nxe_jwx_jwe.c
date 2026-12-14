@@ -781,3 +781,71 @@ nxe_jwx_jwe_decrypt(const ngx_str_t *token, const nxe_jwx_jwks_t *keys,
                   "nxe_jwx: jwe: no key could decrypt the token");
     return NGX_DECLINED;
 }
+
+ngx_int_t
+nxe_jwx_jwe_decode(const ngx_str_t *token, const nxe_jwx_jwks_t *keys,
+    ngx_pool_t *pool, nxe_jwx_token_t **out, ngx_str_t *plaintext)
+{
+    ngx_str_t plain, synth, enc;
+    const u_char *dot;
+    size_t hlen, elen;
+    ngx_int_t rc;
+    nxe_jwx_token_t *jwx;
+
+    if (out == NULL) {
+        return NGX_DECLINED;
+    }
+    *out = NULL;
+    if (plaintext != NULL) {
+        plaintext->data = NULL;
+        plaintext->len = 0;
+    }
+
+    rc = nxe_jwx_jwe_decrypt(token, keys, pool, &plain);
+    if (rc != NGX_OK) {
+        return rc;
+    }
+
+    /* decrypt succeeded, so the first segment is a valid header */
+    dot = memchr(token->data, '.', token->len);
+    if (dot == NULL) {
+        return NGX_DECLINED;
+    }
+    hlen = (size_t) (dot - token->data);
+    elen = ngx_base64_encoded_length(plain.len);
+
+    /* "<header>.<payload>." reuses nxe_jwx_decode() for parsing and limits */
+    synth.len = hlen + 1 + elen + 1;
+    synth.data = ngx_pnalloc(pool, synth.len);
+    if (synth.data == NULL) {
+        OPENSSL_cleanse(plain.data, plain.len);
+        return NGX_ERROR;
+    }
+
+    ngx_memcpy(synth.data, token->data, hlen);
+    synth.data[hlen] = '.';
+    enc.data = synth.data + hlen + 1;
+    enc.len = elen;
+    ngx_encode_base64url(&enc, &plain);
+    synth.len = hlen + 1 + enc.len + 1;
+    synth.data[synth.len - 1] = '.';
+
+    jwx = nxe_jwx_decode_secret(&synth, pool);
+    OPENSSL_cleanse(synth.data, synth.len);
+    if (jwx == NULL || nxe_jwx_token_payload(jwx) == NULL
+        || !nxe_json_is_object(nxe_jwx_token_payload(jwx)))
+    {
+        OPENSSL_cleanse(plain.data, plain.len);
+        return NGX_DECLINED;
+    }
+
+    *out = jwx;
+
+    if (plaintext != NULL) {
+        *plaintext = plain;
+    } else {
+        OPENSSL_cleanse(plain.data, plain.len);
+    }
+
+    return NGX_OK;
+}
