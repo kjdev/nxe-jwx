@@ -236,8 +236,9 @@ nxe_jwx_read_header_string(nxe_json_t *header, const char *key,
 }
 
 
-nxe_jwx_token_t *
-nxe_jwx_decode(const ngx_str_t *token_str, ngx_pool_t *pool)
+static nxe_jwx_token_t *
+nxe_jwx_decode_impl(const ngx_str_t *token_str, ngx_pool_t *pool,
+    ngx_flag_t keep_signing_input)
 {
     nxe_jwx_token_t *token;
     ngx_pool_cleanup_t *cln;
@@ -286,13 +287,17 @@ nxe_jwx_decode(const ngx_str_t *token_str, ngx_pool_t *pool)
     cln->data = token;
 
     /* Copy the signing input into a pool buffer (we may need it after
-     * the caller's `token_str` storage is gone). */
-    token->signing_input.data = ngx_pnalloc(pool, signing_b64.len);
-    if (token->signing_input.data == NULL) {
-        return NULL;
+     * the caller's `token_str` storage is gone).  Skipped for decrypted
+     * JWE content, where the payload segment is secret plaintext. */
+    if (keep_signing_input) {
+        token->signing_input.data = ngx_pnalloc(pool, signing_b64.len);
+        if (token->signing_input.data == NULL) {
+            return NULL;
+        }
+        ngx_memcpy(token->signing_input.data, signing_b64.data,
+                   signing_b64.len);
+        token->signing_input.len = signing_b64.len;
     }
-    ngx_memcpy(token->signing_input.data, signing_b64.data, signing_b64.len);
-    token->signing_input.len = signing_b64.len;
 
     /* Header. */
     if (nxe_jwx_decode_b64url(&header_raw, &header_b64, pool) != NGX_OK) {
@@ -373,6 +378,20 @@ nxe_jwx_token_kid(const nxe_jwx_token_t *token)
         return NULL;
     }
     return &token->kid;
+}
+
+
+nxe_jwx_token_t *
+nxe_jwx_decode(const ngx_str_t *token_str, ngx_pool_t *pool)
+{
+    return nxe_jwx_decode_impl(token_str, pool, 1);
+}
+
+
+nxe_jwx_token_t *
+nxe_jwx_decode_secret(const ngx_str_t *token_str, ngx_pool_t *pool)
+{
+    return nxe_jwx_decode_impl(token_str, pool, 0);
 }
 
 
