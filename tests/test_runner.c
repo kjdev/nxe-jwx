@@ -3177,6 +3177,60 @@ TEST(jwe_rsa_malformed_rejected){
 }
 
 
+TEST(jwe_rsa_oaep_short_encrypted_key_rejected){
+    static const u_char pt[] = "hello";
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    nxe_jwx_jwks_t *ks;
+    ngx_str_t tok, out, ek_b64, ek, ek_short, nt;
+    u_char *p1, *p2;
+    int i;
+
+    ASSERT(pkey != NULL);
+    ks = jwe_rsa_keyset(pool, pkey, NULL);
+    ASSERT(ks != NULL);
+
+    /* find a ciphertext whose first octet is zero (about 1 in 256) */
+    for (i = 0; i < 4096; i++) {
+        tok = test_jwe_build("RSA-OAEP", "A128GCM", NULL, NULL, 0, pkey, pt,
+                             sizeof(pt) - 1, pool);
+        ASSERT(tok.len > 0);
+        p1 = memchr(tok.data, '.', tok.len);
+        ASSERT(p1 != NULL);
+        p2 = memchr(p1 + 1, '.', tok.len - (size_t) (p1 + 1 - tok.data));
+        ASSERT(p2 != NULL);
+        ek_b64.data = p1 + 1;
+        ek_b64.len = (size_t) (p2 - p1 - 1);
+        ek.data = ngx_pnalloc(pool, ngx_base64_decoded_length(ek_b64.len));
+        ASSERT(ek.data != NULL);
+        ASSERT(ngx_decode_base64url(&ek, &ek_b64) == NGX_OK);
+        if (ek.data[0] == 0) {
+            break;
+        }
+    }
+    ASSERT(i < 4096);
+    ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, &out), NGX_OK);
+
+    /* same token with the leading zero octet removed */
+    ek_short.data = ek.data + 1;
+    ek_short.len = ek.len - 1;
+    ek_short = test_b64url(ek_short.data, ek_short.len, pool);
+    ASSERT(ek_short.data != NULL);
+    nt.data = ngx_pnalloc(pool, tok.len + 1);
+    ASSERT(nt.data != NULL);
+    nt.len = (size_t) (p1 + 1 - tok.data);
+    ngx_memcpy(nt.data, tok.data, nt.len);
+    ngx_memcpy(nt.data + nt.len, ek_short.data, ek_short.len);
+    nt.len += ek_short.len;
+    ngx_memcpy(nt.data + nt.len, p2, tok.len - (size_t) (p2 - tok.data));
+    nt.len += tok.len - (size_t) (p2 - tok.data);
+    ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&nt, ks, pool, &out), NGX_DECLINED);
+
+    nxe_jwx_jwks_free(ks);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
 TEST(jwe_rsa_public_only_malformed_skipped){
     static const u_char pt[] = "hello";
     static const char bad[] =
@@ -4827,6 +4881,7 @@ main(void)
     RUN(jwe_oct_matrix_roundtrip);
 #endif
     RUN(jwe_rsa_oaep_roundtrip);
+    RUN(jwe_rsa_oaep_short_encrypted_key_rejected);
     RUN(jwe_decrypt_aliased_output);
     RUN(jwe_rsa_tamper_rejected);
     RUN(jwe_rsa_wrong_key_rejected);
