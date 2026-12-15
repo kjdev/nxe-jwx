@@ -816,6 +816,15 @@ nxe_jwx_parse_rsa_private(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
             goto out;
         }
         if (rc != NGX_OK) {
+            /* the helper returns DECLINED for absent and invalid alike */
+            if (i >= NXE_JWX_RSA_P
+                && nxe_json_object_get(jwk, names[i]) != NULL)
+            {
+                ngx_log_error(NGX_LOG_WARN, log, 0,
+                              "nxe_jwx: RSA jwk has an invalid CRT "
+                              "parameter '%s'", names[i]);
+                goto out;
+            }
             continue;
         }
 
