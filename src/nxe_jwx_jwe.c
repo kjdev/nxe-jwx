@@ -170,7 +170,7 @@ jwe_parse(const ngx_str_t *token, ngx_pool_t *pool, jwe_token_t *jt)
 
     start = p = token->data;
     end = token->data + token->len;
-    for (; p <= end; p++) {
+    for (;; p++) {
         if (p == end || *p == '.') {
             if (n >= NXE_JWX_JWE_SEGMENTS) {
                 return NGX_DECLINED;
@@ -178,6 +178,10 @@ jwe_parse(const ngx_str_t *token, ngx_pool_t *pool, jwe_token_t *jt)
             seg[n] = start;
             seglen[n] = (size_t) (p - start);
             n++;
+            /* stop here so that no pointer past end is ever formed */
+            if (p == end) {
+                break;
+            }
             start = p + 1;
         }
     }
@@ -728,16 +732,20 @@ nxe_jwx_jwe_decrypt(const ngx_str_t *token, const nxe_jwx_jwks_t *keys,
     ngx_uint_t i, n;
     ngx_flag_t kid_matched = 0, has_kid;
     ngx_int_t rc;
+    ngx_str_t in;
 
     if (token == NULL || keys == NULL || pool == NULL || plaintext == NULL) {
         return NGX_DECLINED;
     }
 
+    /* token and plaintext may alias: read the input before clearing */
+    in = *token;
+
     plaintext->data = NULL;
     plaintext->len = 0;
 
     ngx_memzero(&jt, sizeof(jt));
-    rc = jwe_parse(token, pool, &jt);
+    rc = jwe_parse(&in, pool, &jt);
     if (rc != NGX_OK) {
         return rc;
     }
@@ -791,27 +799,32 @@ nxe_jwx_jwe_decode(const ngx_str_t *token, const nxe_jwx_jwks_t *keys,
     size_t hlen, elen;
     ngx_int_t rc;
     nxe_jwx_token_t *jwx;
+    ngx_str_t in;
 
-    if (out == NULL) {
+    if (out == NULL || token == NULL) {
         return NGX_DECLINED;
     }
     *out = NULL;
+
+    /* token and plaintext may alias: read the input before clearing */
+    in = *token;
+
     if (plaintext != NULL) {
         plaintext->data = NULL;
         plaintext->len = 0;
     }
 
-    rc = nxe_jwx_jwe_decrypt(token, keys, pool, &plain);
+    rc = nxe_jwx_jwe_decrypt(&in, keys, pool, &plain);
     if (rc != NGX_OK) {
         return rc;
     }
 
     /* decrypt succeeded, so the first segment is a valid header */
-    dot = memchr(token->data, '.', token->len);
+    dot = memchr(in.data, '.', in.len);
     if (dot == NULL) {
         return NGX_DECLINED;
     }
-    hlen = (size_t) (dot - token->data);
+    hlen = (size_t) (dot - in.data);
     elen = ngx_base64_encoded_length(plain.len);
 
     /* "<header>.<payload>." reuses nxe_jwx_decode() for parsing and limits */
@@ -822,7 +835,7 @@ nxe_jwx_jwe_decode(const ngx_str_t *token, const nxe_jwx_jwks_t *keys,
         return NGX_ERROR;
     }
 
-    ngx_memcpy(synth.data, token->data, hlen);
+    ngx_memcpy(synth.data, in.data, hlen);
     synth.data[hlen] = '.';
     enc.data = synth.data + hlen + 1;
     enc.len = elen;
