@@ -2604,15 +2604,19 @@ TEST(jwe_oct_algs_rejected_without_hmac){
                                        13, 14, 15, 16 };
     static const char *algs[] = { "dir", "A128KW", "A128GCMKW" };
     EVP_PKEY *pkey = test_gen_rsa(2048);
-    ngx_str_t jwk, doc, tok, out;
+    ngx_str_t jwks[2], doc, tok, out;
     nxe_jwx_jwks_t *ks;
     ngx_uint_t a;
 
     ASSERT(pkey != NULL);
-    jwk = test_jwk_rsa_private(pkey, "r1", "enc", 1, pool);
-    doc = test_jwks_build(&jwk, 1, pool);
+    jwks[0] = test_jwk_rsa_private(pkey, "r1", "enc", 1, pool);
+    jwks[1] = test_jwk_oct(secret, sizeof(secret), "s1", NULL, pool);
+    doc = test_jwks_build(jwks, 2, pool);
     ks = nxe_jwx_jwks_parse_enc(&doc, pool);
     ASSERT(ks != NULL);
+
+    /* the oct entry must not be retained without HMAC support */
+    ASSERT_EQ_INT(nxe_jwx_jwks_count(ks), 1);
 
     for (a = 0; a < 3; a++) {
         tok = test_jwe_build(algs[a], "A128GCM", "r1", secret, 16,
@@ -2692,6 +2696,33 @@ TEST(jwe_oct_matrix_roundtrip){
 #endif /* NXE_JWX_HAVE_HMAC */
 
 
+TEST(jwe_decrypt_aliased_output){
+    static const u_char pt[] = "alias";
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    ngx_str_t jwk, doc, tok, copy;
+    nxe_jwx_jwks_t *ks;
+
+    ASSERT(pkey != NULL);
+    jwk = test_jwk_rsa_private(pkey, "r1", "enc", 1, pool);
+    doc = test_jwks_build(&jwk, 1, pool);
+    ks = nxe_jwx_jwks_parse_enc(&doc, pool);
+    ASSERT(ks != NULL);
+
+    tok = test_jwe_build("RSA-OAEP", "A128GCM", "r1", NULL, 0, pkey, pt,
+                         sizeof(pt) - 1, pool);
+    ASSERT(tok.len > 0);
+
+    /* the same descriptor is passed as both token and plaintext */
+    copy = tok;
+    ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&copy, ks, pool, &copy), NGX_OK);
+    ASSERT(copy.len == sizeof(pt) - 1 && memcmp(copy.data, pt, copy.len) == 0);
+
+    nxe_jwx_jwks_free(ks);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
 TEST(jwe_rsa_oaep_roundtrip){
     static const char *algs[] = { "RSA-OAEP", "RSA-OAEP-256",
                                   "RSA-OAEP-384", "RSA-OAEP-512" };
@@ -2731,9 +2762,15 @@ jwe_fake(const char *hdr_json, ngx_pool_t *pool)
     ngx_str_t h = test_b64url((const u_char *) hdr_json, strlen(hdr_json),
                               pool);
 
-    ngx_str_t r;
+    ngx_str_t r = ngx_null_string;
 
+    if (h.data == NULL) {
+        return r;
+    }
     r.data = ngx_pnalloc(pool, h.len + 80);
+    if (r.data == NULL) {
+        return r;
+    }
     r.len = (size_t) sprintf((char *) r.data,
                              "%.*s.AAAA.AAAAAAAAAAAAAAAA.AAAA.AAAAAAAAAAAAAAAAAAAAAA",
                              (int) h.len, h.data);
@@ -2861,6 +2898,7 @@ TEST(jwe_rsa_tamper_rejected){
 
             bad.len = tok.len;
             bad.data = ngx_pnalloc(pool, tok.len);
+            ASSERT(bad.data != NULL);
             memcpy(bad.data, tok.data, tok.len);
             p = bad.data;
             while (d < seg) {
@@ -2969,6 +3007,7 @@ TEST(jwe_rsa_unsupported_rejected){
     ASSERT(ks != NULL);
     for (i = 0; i < sizeof(hdrs) / sizeof(hdrs[0]); i++) {
         tok = jwe_fake(hdrs[i], pool);
+        ASSERT(tok.len > 0);
         ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, &out),
                       NGX_DECLINED);
     }
@@ -3034,6 +3073,7 @@ TEST(jwe_rsa_padded_segment_rejected){
     ASSERT(tok.len > 0);
     /* append '=' to the tag (last segment) */
     bad.data = ngx_pnalloc(pool, tok.len + 1);
+    ASSERT(bad.data != NULL);
     memcpy(bad.data, tok.data, tok.len);
     bad.data[tok.len] = '=';
     bad.len = tok.len + 1;
@@ -3106,6 +3146,7 @@ TEST(jwe_rsa_malformed_rejected){
 
     /* well-formed header but an encrypted key that is not a valid OAEP block */
     tok = jwe_fake("{\"alg\":\"RSA-OAEP\",\"enc\":\"A128GCM\"}", pool);
+    ASSERT(tok.len > 0);
     ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, &out), NGX_DECLINED);
 
     ASSERT_EQ_INT(jwe_check_size_limit(pkey, ks, pool), 0);
@@ -3209,6 +3250,7 @@ TEST(jwe_tamper_rejected){
 
             bad.len = tok.len;
             bad.data = ngx_pnalloc(pool, tok.len);
+            ASSERT(bad.data != NULL);
             memcpy(bad.data, tok.data, tok.len);
             p = bad.data;
             while (d < seg) {
@@ -3395,6 +3437,7 @@ TEST(jwe_unsupported_rejected){
     ASSERT(ks != NULL);
     for (i = 0; i < sizeof(hdrs) / sizeof(hdrs[0]); i++) {
         tok = jwe_fake(hdrs[i], pool);
+        ASSERT(tok.len > 0);
         ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, &out),
                       NGX_DECLINED);
     }
@@ -4750,6 +4793,7 @@ main(void)
     RUN(jwe_oct_matrix_roundtrip);
 #endif
     RUN(jwe_rsa_oaep_roundtrip);
+    RUN(jwe_decrypt_aliased_output);
     RUN(jwe_rsa_tamper_rejected);
     RUN(jwe_rsa_wrong_key_rejected);
     RUN(jwe_rsa_kid_policy);
