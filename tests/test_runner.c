@@ -2491,6 +2491,26 @@ TEST(jwks_enc_rsa_private_crt_ok){
 }
 
 
+TEST(jwks_enc_rsa_private_bad_crt_rejected){
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    ngx_str_t jwk, bad, doc;
+
+    ASSERT(pkey != NULL);
+    jwk = test_jwk_rsa_private(pkey, NULL, NULL, 0, pool);
+    ASSERT(jwk.len > 1);
+    /* n, e and d are valid; only the CRT member is present but undecodable */
+    bad.data = ngx_pnalloc(pool, jwk.len + 16);
+    ASSERT(bad.data != NULL);
+    bad.len = (size_t) sprintf((char *) bad.data, "%.*s,\"dp\":\"!\"}",
+                               (int) (jwk.len - 1), jwk.data);
+    doc = enc_doc(&bad, 1);
+    ASSERT(doc.len > 0);
+    ASSERT(nxe_jwx_jwks_parse_enc(&doc, pool) == NULL);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
 TEST(jwks_enc_rsa_private_no_crt_ok){
     EVP_PKEY *pkey = test_gen_rsa(2048);
     ngx_str_t jwk, doc;
@@ -3092,12 +3112,14 @@ TEST(jwe_rsa_padded_segment_rejected){
     tok = test_jwe_build("RSA-OAEP", "A128GCM", NULL, NULL, 0, pkey, pt, 1,
                          pool);
     ASSERT(tok.len > 0);
-    /* append '=' to the tag (last segment) */
-    bad.data = ngx_pnalloc(pool, tok.len + 1);
+    ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, &out), NGX_OK);
+    /* a 16 byte tag is 22 unpadded characters; "==" is its canonical padding */
+    bad.data = ngx_pnalloc(pool, tok.len + 2);
     ASSERT(bad.data != NULL);
     memcpy(bad.data, tok.data, tok.len);
     bad.data[tok.len] = '=';
-    bad.len = tok.len + 1;
+    bad.data[tok.len + 1] = '=';
+    bad.len = tok.len + 2;
     ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&bad, ks, pool, &out), NGX_DECLINED);
     nxe_jwx_jwks_free(ks);
     EVP_PKEY_free(pkey);
@@ -3283,15 +3305,19 @@ TEST(jwe_rsa_decode_claims){
     ASSERT(memcmp(sub.data, "alice", 5) == 0);
     ASSERT_STR_EQ(nxe_jwx_token_kid(jwt), "k1");
     ASSERT_EQ_INT((int) plain.len, (int) (sizeof(pt) - 1));
+    ASSERT(memcmp(plain.data, pt, plain.len) == 0);
 
     /* plaintext is optional */
     ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, pool, &jwt, NULL), NGX_OK);
     ASSERT(jwt != NULL);
 
-    /* non-object payload is rejected */
+    /* non-object payload is rejected, although decryption itself succeeds */
     tok = test_jwe_build("RSA-OAEP-256", "A128GCM", "k1", NULL, 0, pkey, arr,
                          sizeof(arr) - 1, pool);
     ASSERT(tok.len > 0);
+    ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, &plain), NGX_OK);
+    ASSERT_EQ_INT((int) plain.len, (int) (sizeof(arr) - 1));
+    ASSERT(memcmp(plain.data, arr, plain.len) == 0);
     ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, pool, &jwt, &plain),
                   NGX_DECLINED);
     ASSERT(jwt == NULL);
@@ -3581,17 +3607,19 @@ TEST(jwe_decode_claims){
     ASSERT(memcmp(sub.data, "alice", 5) == 0);
     ASSERT_STR_EQ(nxe_jwx_token_kid(jwt), "k1");
     ASSERT_EQ_INT((int) plain.len, (int) (sizeof(pt) - 1));
+    ASSERT(memcmp(plain.data, pt, plain.len) == 0);
 
     /* plaintext is optional */
     ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, pool, &jwt, NULL), NGX_OK);
     ASSERT(jwt != NULL);
 
-    /* non-object payload is rejected */
+    /* non-object payload is rejected, although decryption itself succeeds */
     tok = test_jwe_build("dir", "A128GCM", "k1", jwe_secret, 16, NULL,
                          arr, sizeof(arr) - 1, pool);
     ASSERT(tok.len > 0);
     ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, &plain), NGX_OK);
     ASSERT_EQ_INT((int) plain.len, (int) (sizeof(arr) - 1));
+    ASSERT(memcmp(plain.data, arr, plain.len) == 0);
     ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, pool, &jwt, &plain),
                   NGX_DECLINED);
     ASSERT(jwt == NULL);
@@ -4871,6 +4899,7 @@ main(void)
     RUN(jwks_use_enc_skipped);
     RUN(jwks_enc_rsa_private_crt_ok);
     RUN(jwks_enc_rsa_private_no_crt_ok);
+    RUN(jwks_enc_rsa_private_bad_crt_rejected);
     RUN(jwks_enc_public_only_rejected);
     RUN(jwks_enc_use_sig_skipped);
     RUN(jwks_enc_ec_skipped_rsa_kept);
