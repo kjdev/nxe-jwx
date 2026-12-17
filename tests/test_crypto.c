@@ -415,6 +415,83 @@ done:
 }
 
 
+/*
+ * Returns 1 when d (big-endian bytes) is an in-range, odd private exponent
+ * for pkey that is nevertheless wrong: 0 < d < n, e*d != 1 mod
+ * lcm(p-1, q-1), and (2^e)^d != 2 mod n.  The last condition means the
+ * first probe of the no-CRT exponent check (base 2) rejects it.
+ */
+int
+test_rsa_d_is_in_range_but_wrong(EVP_PKEY *pkey, const u_char *d, size_t len)
+{
+    BIGNUM *n = NULL, *e = NULL, *p = NULL, *q = NULL, *dd = NULL;
+    BIGNUM *p1 = NULL, *q1 = NULL, *g = NULL, *lam = NULL, *x = NULL;
+    BN_CTX *ctx = BN_CTX_new();
+    int ok = 0;
+
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+    if (EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_RSA_N, &n) <= 0
+        || EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_RSA_E, &e) <= 0
+        || EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_RSA_FACTOR1, &p) <= 0
+        || EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_RSA_FACTOR2, &q) <= 0)
+    {
+        goto done;
+    }
+#else
+    {
+        const RSA *rsa = EVP_PKEY_get0_RSA(pkey);
+        const BIGNUM *cn, *ce, *cp, *cq;
+
+        if (rsa == NULL) {
+            goto done;
+        }
+        RSA_get0_key(rsa, &cn, &ce, NULL);
+        RSA_get0_factors(rsa, &cp, &cq);
+        n = BN_dup(cn);
+        e = BN_dup(ce);
+        p = BN_dup(cp);
+        q = BN_dup(cq);
+    }
+#endif
+    dd = BN_bin2bn(d, (int) len, NULL);
+    p1 = BN_dup(p);
+    q1 = BN_dup(q);
+    g = BN_new();
+    lam = BN_new();
+    x = BN_new();
+    if (ctx == NULL || n == NULL || e == NULL || p == NULL || q == NULL
+        || dd == NULL || p1 == NULL || q1 == NULL || g == NULL
+        || lam == NULL || x == NULL
+        || !BN_sub_word(p1, 1) || !BN_sub_word(q1, 1)
+        || !BN_gcd(g, p1, q1, ctx)
+        || !BN_mul(lam, p1, q1, ctx)
+        || !BN_div(lam, NULL, lam, g, ctx)
+        || !BN_mod_mul(x, e, dd, lam, ctx)
+        || !BN_set_word(g, 2)
+        || !BN_mod_exp(lam, g, e, n, ctx)
+        || !BN_mod_exp(lam, lam, dd, n, ctx))
+    {
+        goto done;
+    }
+    /* the base 2 round trip is the first probe of the parser */
+    ok = !BN_is_zero(dd) && BN_cmp(dd, n) < 0 && BN_is_odd(dd)
+         && !BN_is_one(x) && BN_cmp(lam, g) != 0;
+done:
+    BN_free(n);
+    BN_free(e);
+    BN_clear_free(p);
+    BN_clear_free(q);
+    BN_clear_free(dd);
+    BN_clear_free(p1);
+    BN_clear_free(q1);
+    BN_free(g);
+    BN_free(lam);
+    BN_free(x);
+    BN_CTX_free(ctx);
+    return ok;
+}
+
+
 static int
 ec_pub_xy(EVP_PKEY *pkey, size_t coord_len, u_char *x_out, u_char *y_out)
 {
