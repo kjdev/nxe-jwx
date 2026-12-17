@@ -58,6 +58,9 @@ ngx_str_t test_jwk_rsa(EVP_PKEY *pkey, const char *kid, const char *alg,
 /* Private RSA JWK (n,e,d and, if with_crt, p,q,dp,dq,qi); kid/use may be NULL. */
 ngx_str_t test_jwk_rsa_private(EVP_PKEY *pkey, const char *kid,
     const char *use, int with_crt, ngx_pool_t *pool);
+/* 1 if d is odd, in (0, n), and fails the base 2 round trip for pkey. */
+int test_rsa_d_is_in_range_but_wrong(EVP_PKEY *pkey, const u_char *d,
+    size_t len);
 ngx_str_t test_jwk_ec(EVP_PKEY *pkey, const char *crv, size_t coord_len,
     const char *kid, const char *alg, ngx_pool_t *pool);
 ngx_str_t test_jwk_okp(EVP_PKEY *pkey, const char *crv, size_t key_len,
