@@ -17,6 +17,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 
 /* --- basic types --- */
@@ -133,6 +134,8 @@ ngx_pool_cleanup_t *ngx_pool_cleanup_add(ngx_pool_t *pool, size_t size);
 #define ngx_strlen(s)           strlen((const char *) (s))
 #define ngx_strncmp(s1, s2, n)  strncmp((const char *) (s1),                 \
                                         (const char *) (s2), n)
+#define ngx_strncasecmp(s1, s2, n)  strncasecmp((const char *) (s1),         \
+                                                (const char *) (s2), n)
 #define ngx_strcmp(s1, s2)      strcmp((const char *) (s1),                  \
                                        (const char *) (s2))
 
