@@ -153,7 +153,7 @@ nxe_jwx_b64url_field(nxe_json_t *parent, const char *name,
     nxe_json_t *node;
     ngx_str_t src;
     ngx_str_t src_mut;
-    size_t decoded_max;
+    size_t decoded_max, i;
 
     out->data = NULL;
     out->len = 0;
@@ -167,6 +167,23 @@ nxe_jwx_b64url_field(nxe_json_t *parent, const char *name,
         return NGX_DECLINED;
     }
 
+    /*
+     * ngx_decode_base64url stops at the first '=' and ignores the rest, so
+     * the whole value is checked against the unpadded alphabet first.
+     */
+    for (i = 0; i < src.len; i++) {
+        u_char ch = src.data[i];
+
+        if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
+              || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_'))
+        {
+            ngx_log_error(NGX_LOG_WARN, nxe_jwx_log(pool), 0,
+                          "nxe_jwx: JWK field \"%s\" is not unpadded "
+                          "base64url", name);
+            return NGX_ERROR;
+        }
+    }
+
     decoded_max = ngx_base64_decoded_length(src.len);
     out->data = ngx_pnalloc(pool, decoded_max);
     if (out->data == NULL) {
@@ -176,6 +193,9 @@ nxe_jwx_b64url_field(nxe_json_t *parent, const char *name,
     src_mut.len = src.len;
 
     if (ngx_decode_base64url(out, &src_mut) != NGX_OK) {
+        ngx_log_error(NGX_LOG_WARN, nxe_jwx_log(pool), 0,
+                      "nxe_jwx: JWK field \"%s\" has an invalid base64url "
+                      "length", name);
         return NGX_ERROR;
     }
 
