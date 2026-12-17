@@ -24,6 +24,7 @@
 #include <openssl/bn.h>
 #include <openssl/crypto.h>
 #include <openssl/ec.h>
+#include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/objects.h>
 #include <openssl/pem.h>
@@ -774,6 +775,237 @@ nxe_jwx_parse_rsa(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
 
 
 /*
+ * Number of random bases tried after the fixed ones.  The bases a wrong d
+ * round-trips form a proper subgroup (at most half of the group), so each
+ * random base halves the chance of a false accept.
+ */
+#define NXE_JWX_RSA_CHECK_ROUNDS  8
+
+/* NGX_OK: prime, NGX_DECLINED: composite, NGX_ERROR: OpenSSL failure */
+static ngx_int_t
+nxe_jwx_bn_is_prime(const BIGNUM *a, BN_CTX *ctx)
+{
+    int rc;
+
+#if OPENSSL_VERSION_NUMBER < 0x30000000L
+    rc = BN_is_prime_ex(a, BN_prime_checks, ctx, NULL);
+#else
+    rc = BN_check_prime(a, ctx, NULL);
+#endif
+    if (rc < 0) {
+        return NGX_ERROR;
+    }
+    return rc == 1 ? NGX_OK : NGX_DECLINED;
+}
+
+/*
+ * Checks that d inverts e for n, i.e. (m^e)^d == m (mod n).  OpenSSL imports
+ * n, e and d without testing that they belong together, and a key without
+ * CRT parameters has nothing else to catch a d copied from another key,
+ * which would load fine and only fail when a token is decrypted.
+ *
+ * A single base is not enough: d may round-trip 2 when e*d == 1 only modulo
+ * the (small) order of 2.  With p and q the relation is checked exactly
+ * (p, q distinct primes, p*q == n, e*d == 1 mod lcm(p-1, q-1)); composite
+ * factors would make that relation insufficient, so they are rejected.
+ * Without p and q the bases 2 and n-1 plus random ones are tried.
+ *
+ * NGX_OK: consistent, NGX_DECLINED: not an RSA private key triple,
+ * NGX_ERROR: allocation or OpenSSL failure.
+ */
+static ngx_int_t
+nxe_jwx_rsa_check_private_exp(const BIGNUM *n, const BIGNUM *e,
+    const BIGNUM *d, const BIGNUM *p, const BIGNUM *q)
+{
+    BN_CTX *ctx;
+    BIGNUM *m, *c, *r, *p1, *q1, *g;
+    ngx_int_t ret = NGX_ERROR, rc;
+    int round;
+
+    /* the constant-time exponentiation below needs an odd modulus */
+    if (!BN_is_odd(n)) {
+        return NGX_DECLINED;
+    }
+
+    /*
+     * e must be an odd integer in [3, n-1]: an even e cannot be coprime to
+     * the group order, and the random-base probe below only means something
+     * for a valid public exponent.
+     */
+    if (!BN_is_odd(e) || BN_is_one(e) || BN_is_negative(e)
+        || BN_cmp(e, n) >= 0)
+    {
+        return NGX_DECLINED;
+    }
+
+    ctx = BN_CTX_new();
+    m = BN_new();
+    c = BN_new();
+    r = BN_new();
+    p1 = BN_new();
+    q1 = BN_new();
+    g = BN_new();
+    if (ctx == NULL || m == NULL || c == NULL || r == NULL
+        || p1 == NULL || q1 == NULL || g == NULL)
+    {
+        goto done;
+    }
+
+    if (p != NULL && q != NULL) {
+        /* r = p*q, g = gcd(p-1, q-1), c = lcm = (p-1)*(q-1)/g */
+        if (!BN_mul(r, p, q, ctx)) {
+            goto done;
+        }
+        if (BN_cmp(r, n) != 0) {
+            ret = NGX_DECLINED;
+            goto done;
+        }
+        if (!BN_sub(p1, p, BN_value_one()) || !BN_sub(q1, q, BN_value_one())) {
+            goto done;
+        }
+        /* p or q == 1 is a malformed key, not an internal failure */
+        if (BN_is_zero(p1) || BN_is_zero(q1) || BN_cmp(p, q) == 0) {
+            ret = NGX_DECLINED;
+            goto done;
+        }
+
+        /* the lcm relation below is exact only for distinct primes */
+        rc = nxe_jwx_bn_is_prime(p, ctx);
+        if (rc == NGX_OK) {
+            rc = nxe_jwx_bn_is_prime(q, ctx);
+        }
+        if (rc != NGX_OK) {
+            ret = rc;
+            goto done;
+        }
+
+        if (!BN_gcd(g, p1, q1, ctx)
+            || !BN_mul(c, p1, q1, ctx)
+            || !BN_div(c, NULL, c, g, ctx)
+            || !BN_mod_mul(r, e, d, c, ctx))
+        {
+            goto done;
+        }
+        ret = BN_is_one(r) ? NGX_OK : NGX_DECLINED;
+        goto done;
+    }
+
+    /* round 0: m = 2, round 1: m = n-1, then random m in [2, n-2] */
+    for (round = 0; round < 2 + NXE_JWX_RSA_CHECK_ROUNDS; round++) {
+        if (round == 0) {
+            if (!BN_set_word(m, 2)) {
+                goto done;
+            }
+        } else if (round == 1) {
+            if (!BN_sub(m, n, BN_value_one())) {
+                goto done;
+            }
+        } else {
+            if (!BN_sub(p1, n, BN_value_one())
+                || !BN_rand_range(m, p1))
+            {
+                goto done;
+            }
+            if (BN_cmp(m, BN_value_one()) <= 0 && !BN_set_word(m, 3)) {
+                goto done;
+            }
+        }
+        if (!BN_mod_exp(c, m, e, n, ctx)
+            || !BN_mod_exp_mont_consttime(r, c, d, n, ctx, NULL))
+        {
+            goto done;
+        }
+        if (BN_cmp(r, m) != 0) {
+            ret = NGX_DECLINED;
+            goto done;
+        }
+    }
+    ret = NGX_OK;
+
+done:
+    if (ret == NGX_ERROR) {
+        ERR_clear_error();
+    }
+
+    BN_clear_free(g);
+    BN_clear_free(q1);
+    BN_clear_free(p1);
+    BN_clear_free(r);
+    BN_clear_free(c);
+    BN_clear_free(m);
+    BN_CTX_free(ctx);
+
+    return ret;
+}
+
+
+/*
+ * Checks dp == d mod (p-1), dq == d mod (q-1), qi * q == 1 mod p and
+ * qi < p.
+ * OpenSSL imports the CRT values without relating them to p, q and d, so
+ * an inconsistent set would load and only fail when a token is decrypted.
+ *
+ * NGX_OK: consistent, NGX_DECLINED: inconsistent, NGX_ERROR: failure.
+ */
+static ngx_int_t
+nxe_jwx_rsa_check_crt(const BIGNUM *bn[NXE_JWX_RSA_NPARTS])
+{
+    BN_CTX *ctx;
+    BIGNUM *t, *m;
+    ngx_int_t ret = NGX_ERROR;
+
+    ctx = BN_CTX_new();
+    t = BN_new();
+    m = BN_new();
+    if (ctx == NULL || t == NULL || m == NULL) {
+        goto done;
+    }
+
+    if (!BN_sub(m, bn[NXE_JWX_RSA_P], BN_value_one())
+        || !BN_nnmod(t, bn[NXE_JWX_RSA_D], m, ctx))
+    {
+        goto done;
+    }
+    if (BN_cmp(t, bn[NXE_JWX_RSA_DP]) != 0) {
+        ret = NGX_DECLINED;
+        goto done;
+    }
+
+    if (!BN_sub(m, bn[NXE_JWX_RSA_Q], BN_value_one())
+        || !BN_nnmod(t, bn[NXE_JWX_RSA_D], m, ctx))
+    {
+        goto done;
+    }
+    if (BN_cmp(t, bn[NXE_JWX_RSA_DQ]) != 0) {
+        ret = NGX_DECLINED;
+        goto done;
+    }
+
+    /* RFC 8017 3.2: qi + p would satisfy the congruence but is out of range */
+    if (BN_cmp(bn[NXE_JWX_RSA_QI], bn[NXE_JWX_RSA_P]) >= 0) {
+        ret = NGX_DECLINED;
+        goto done;
+    }
+
+    if (!BN_mod_mul(t, bn[NXE_JWX_RSA_QI], bn[NXE_JWX_RSA_Q],
+                    bn[NXE_JWX_RSA_P], ctx))
+    {
+        goto done;
+    }
+    ret = BN_is_one(t) ? NGX_OK : NGX_DECLINED;
+
+done:
+    if (ret == NGX_ERROR) {
+        ERR_clear_error();
+    }
+    BN_clear_free(m);
+    BN_clear_free(t);
+    BN_CTX_free(ctx);
+    return ret;
+}
+
+
+/*
  * Parse an RSA JWK that carries private material, for the decryption
  * keyset.  A JWK without "d" is a public key and is skipped: it cannot
  * decrypt anything.  The CRT parameters are optional but all-or-none.
@@ -875,6 +1107,35 @@ nxe_jwx_parse_rsa_private(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
                       "nxe_jwx: RSA jwk private exponent 'd' is out of "
                       "range (0 < d < n)");
         goto out;
+    }
+
+    rc = nxe_jwx_rsa_check_private_exp(bn[NXE_JWX_RSA_N], bn[NXE_JWX_RSA_E],
+                                       bn[NXE_JWX_RSA_D],
+                                       bn[NXE_JWX_RSA_P],
+                                       bn[NXE_JWX_RSA_Q]);
+    if (rc != NGX_OK) {
+        if (rc == NGX_DECLINED) {
+            ngx_log_error(NGX_LOG_WARN, log, 0,
+                          "nxe_jwx: RSA jwk private exponent 'd' does not "
+                          "match 'n' and 'e'");
+        } else {
+            ret = NGX_ERROR;
+        }
+        goto out;
+    }
+
+    if (present_crt == 5) {
+        rc = nxe_jwx_rsa_check_crt((const BIGNUM **) bn);
+        if (rc != NGX_OK) {
+            if (rc == NGX_DECLINED) {
+                ngx_log_error(NGX_LOG_WARN, log, 0,
+                              "nxe_jwx: RSA jwk CRT parameters do not match "
+                              "'p', 'q' and 'd'");
+            } else {
+                ret = NGX_ERROR;
+            }
+            goto out;
+        }
     }
 
     k->pkey = nxe_jwx_build_rsa_private_key((const BIGNUM **) bn, log);
