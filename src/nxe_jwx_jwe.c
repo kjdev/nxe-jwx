@@ -794,7 +794,8 @@ ngx_int_t
 nxe_jwx_jwe_decode(const ngx_str_t *token, const nxe_jwx_jwks_t *keys,
     ngx_pool_t *pool, nxe_jwx_token_t **out, ngx_str_t *plaintext)
 {
-    ngx_str_t plain, synth, enc;
+    ngx_str_t plain, synth, enc, cty;
+    nxe_json_t *cty_json;
     const u_char *dot;
     size_t hlen, elen;
     ngx_int_t rc;
@@ -847,6 +848,27 @@ nxe_jwx_jwe_decode(const ngx_str_t *token, const nxe_jwx_jwks_t *keys,
     OPENSSL_cleanse(synth.data, synth.len);
     if (jwx == NULL || nxe_jwx_token_payload(jwx) == NULL
         || !nxe_json_is_object(nxe_jwx_token_payload(jwx)))
+    {
+        OPENSSL_cleanse(plain.data, plain.len);
+        return NGX_DECLINED;
+    }
+
+    /*
+     * A nested JWT is not a claims object even when it happens to parse as
+     * JSON; callers must take it from nxe_jwx_jwe_decrypt() instead.
+     */
+    /*
+     * The non-allocating accessor keeps an allocation failure from being
+     * read as "no cty"; a cty that is not a string is refused as well.
+     */
+    cty_json = nxe_json_object_get(nxe_jwx_token_header(jwx), "cty");
+    if (cty_json != NULL
+        && (nxe_json_string(cty_json, &cty) != NGX_OK
+            || (cty.len == 3 && ngx_strncasecmp(cty.data, (u_char *) "JWT",
+                                                3) == 0)
+            || (cty.len == 15
+                && ngx_strncasecmp(cty.data, (u_char *) "application/jwt", 15)
+                == 0)))
     {
         OPENSSL_cleanse(plain.data, plain.len);
         return NGX_DECLINED;

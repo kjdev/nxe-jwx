@@ -76,9 +76,10 @@ ngx_int_t nxe_jwx_jwe_decrypt(const ngx_str_t *token,
  * its own allocation failure) is NGX_DECLINED, as it does not report
  * its cause.
  *
- * A nested JWT (cty "JWT": a signed JWS inside the JWE) is not a JSON
- * object, so it is rejected here.  Use nxe_jwx_jwe_decrypt() and pass
- * the plaintext to nxe_jwx_decode() and nxe_jwx_jws_verify().
+ * A nested JWT (cty "JWT" or "application/jwt", compared case-
+ * insensitively) is rejected here with NGX_DECLINED, even when its
+ * plaintext happens to be a JSON object.  Use nxe_jwx_jwe_decrypt() and
+ * pass the plaintext to nxe_jwx_decode() and nxe_jwx_jws_verify().
  */
 ngx_int_t nxe_jwx_jwe_decode(const ngx_str_t *token,
     const nxe_jwx_jwks_t *keys, ngx_pool_t *pool, nxe_jwx_token_t **out,
