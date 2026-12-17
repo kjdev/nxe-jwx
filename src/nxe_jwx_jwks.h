@@ -63,8 +63,9 @@ nxe_jwx_jwks_t *nxe_jwx_jwks_parse(const ngx_str_t *jwks_json,
  *     are kept.
  *
  * A JWK "alg" that is present but empty or not a string skips the key.
- * JWK fields must be unpadded base64url; anything else rejects the
- * whole document.
+ * JWK fields must be unpadded base64url; anything else in a field this
+ * parser decodes rejects the whole document.  Fields of entries skipped
+ * before decoding (e.g. a public-only RSA key) are not validated.
  *
  * Private members (d and the CRT values) are copied out of the parsed
  * JSON tree by the key import, but the tree itself is released by
