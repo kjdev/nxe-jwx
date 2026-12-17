@@ -185,7 +185,7 @@ verifier:
   `nxe_jwx_jwe_decode` wipes it unless a `plaintext` output is given.
 - The token from `nxe_jwx_jwe_decode` carries no signature and must not
   be passed to `nxe_jwx_jws_verify`.
-  A nested JWT (`cty: JWT`) is not a JSON object and is rejected; use
+  A nested JWT (`cty: JWT` or `application/jwt`) is rejected; use
   `nxe_jwx_jwe_decrypt`, then `nxe_jwx_decode` and `nxe_jwx_jws_verify`.
 - Successful decryption does not authenticate the sender: with
   `RSA-OAEP*` anyone holding the public key can produce a valid JWE.
