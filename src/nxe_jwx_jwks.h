@@ -50,7 +50,12 @@ nxe_jwx_jwks_t *nxe_jwx_jwks_parse(const ngx_str_t *jwks_json,
  * "use" is kept by both):
  *   - RSA keys are kept only when they carry the private exponent "d"
  *     (the CRT parameters p, q, dp, dq, qi are optional, all-or-none).
- *     Public-only RSA keys cannot decrypt and are skipped.
+ *     Public-only RSA keys cannot decrypt and are skipped, and so is a
+ *     key for which the checks detect that "d" does not match "n" and
+ *     "e", or that the CRT values do not match p, q and d.  The "d"
+ *     check is exact only when p and q are present; without them it
+ *     probes fixed and random bases, so a mismatch the probes detect is
+ *     rejected but passing them does not prove that "d" is consistent.
  *   - oct keys (kty=oct) are kept [only if NXE_JWX_HAVE_HMAC].
  *   - EC and OKP keys are skipped: no supported JWE key management
  *     algorithm uses them.
