@@ -22,9 +22,20 @@ jobs:
   test:
     permissions:
       contents: read
+    name: test (${{ matrix.openssl }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        openssl:
+          - '3.x'
+          - '1.1.x'
+    container:
+      image: ${{ matrix.openssl == '1.1.x' && 'ghcr.io/kjdev/rockylinux:8' || null }}
+      options: ${{ matrix.openssl == '1.1.x' && '--init' || null }}
     steps:
-      - name: Set up step
+      - if: ${{ matrix.openssl != '1.1.x' }}
+        name: Set up step
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -41,6 +52,8 @@ jobs:
           set-safe-directory: true
           submodules: true
           token: ${{ github.token }}
+      - name: Show OpenSSL version
+        run: openssl version
       - name: Test
         run: |
           make test
