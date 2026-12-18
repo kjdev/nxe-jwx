@@ -330,6 +330,7 @@ nxe_jwx_thumbprint_oct(struct nxe_jwx_key_s *k, ngx_pool_t *pool,
                                  sizeof(oct_start) - 1 + k_b64.len +
                                  sizeof(oct_end) - 1);
         if (json->data == NULL) {
+            OPENSSL_cleanse(k_b64.data, k_b64.len);
             return NGX_ERROR;
         }
 
@@ -361,6 +362,7 @@ nxe_jwx_jwk_thumbprint(struct nxe_jwx_key_s *k, ngx_pool_t *pool)
 {
     ngx_str_t json, digest_str;
     ngx_int_t rc;
+    int ok;
     u_char digest[EVP_MAX_MD_SIZE];
     unsigned int digest_len;
     const EVP_MD *md;
@@ -395,21 +397,20 @@ nxe_jwx_jwk_thumbprint(struct nxe_jwx_key_s *k, ngx_pool_t *pool)
     }
 
     md = EVP_get_digestbyname("SHA256");
-    if (md == NULL) {
-        return NGX_ERROR;
-    }
-
-    if (!EVP_Digest(json.data, json.len, digest, &digest_len, md, NULL)) {
-        return NGX_ERROR;
-    }
+    ok = md != NULL
+         && EVP_Digest(json.data, json.len, digest, &digest_len, md, NULL);
 
 #if (NXE_JWX_HAVE_HMAC)
-    /* json embeds a base64url copy of the oct secret; scrub it now
-     * that the digest has been taken. */
+    /* json embeds a base64url copy of the oct secret; scrub it on every
+     * exit once the digest attempt is over. */
     if (k->kty == NXE_JWX_KTY_OCT) {
         OPENSSL_cleanse(json.data, json.len);
     }
 #endif
+
+    if (!ok) {
+        return NGX_ERROR;
+    }
 
     digest_str.data = digest;
     digest_str.len = digest_len;

@@ -55,12 +55,30 @@ EVP_PKEY *test_gen_ed25519(void);
  */
 ngx_str_t test_jwk_rsa(EVP_PKEY *pkey, const char *kid, const char *alg,
     ngx_pool_t *pool);
+/* Private RSA JWK (n,e,d and, if with_crt, p,q,dp,dq,qi); kid/use may be NULL. */
+ngx_str_t test_jwk_rsa_private(EVP_PKEY *pkey, const char *kid,
+    const char *use, int with_crt, ngx_pool_t *pool);
+/* 1 if d is odd, in (0, n), and fails the base 2 round trip for pkey. */
+int test_rsa_d_is_in_range_but_wrong(EVP_PKEY *pkey, const u_char *d,
+    size_t len);
 ngx_str_t test_jwk_ec(EVP_PKEY *pkey, const char *crv, size_t coord_len,
     const char *kid, const char *alg, ngx_pool_t *pool);
 ngx_str_t test_jwk_okp(EVP_PKEY *pkey, const char *crv, size_t key_len,
     const char *kid, const char *alg, ngx_pool_t *pool);
 ngx_str_t test_jwk_oct(const u_char *secret, size_t len, const char *kid,
     const char *alg, ngx_pool_t *pool);
+
+
+/*
+ * Build a JWE compact token.  `kek` (oct) serves dir / A*KW / A*GCMKW;
+ * `rsa_pub` serves RSA-OAEP*.  Returns an empty string on failure.
+ */
+/* Raw members (e.g. ",\"zip\":\"DEF\"") appended to the protected header. */
+extern const char *test_jwe_extra_hdr;
+
+ngx_str_t test_jwe_build(const char *alg, const char *enc, const char *kid,
+    const u_char *kek, size_t kek_len, EVP_PKEY *rsa_pub,
+    const u_char *pt, size_t pt_len, ngx_pool_t *pool);
 
 
 /* Wrap one or more JWKs in a JWKS document {"keys":[...]}. */

@@ -39,6 +39,13 @@ to include `<openssl/...>` or `<jansson.h>` in their own headers.
   on the OpenSSL version.
 - **Keyval shortcut** — nginx-auth-jwt-compatible
   `{"<kid>": "<PEM>", ...}` form (multi-kid).
+- **JWE decryption** — compact serialization with `enc` `A128GCM` /
+  `A192GCM` / `A256GCM` / `A128CBC-HS256` / `A192CBC-HS384` /
+  `A256CBC-HS512` and `alg` `RSA-OAEP*`.
+  `dir` / `A*KW` / `A*GCMKW` are added when built with
+  `NXE_JWX_HAVE_HMAC` (they need `oct` keys).
+  `nxe_jwx_jwks_parse_enc` builds the decryption keyset (RSA private
+  and `oct` keys), kept separate from the verification keyset.
 - **Typed claim accessors** — string / integer / boolean / array /
   object in one call.  Registered-claim validation (`iss` / `aud` /
   `exp`, ...) is intentionally out of scope (each consumer has its own
@@ -67,6 +74,7 @@ See [`src/nxe_jwx.h`](src/nxe_jwx.h) and the subheaders for details.
 | `nxe_jwx_token_alg` / `_kid` | Get the `alg` / `kid` header value |
 | `nxe_jwx_jwks_parse` | Parse a JWKS document `{"keys":[...]}` |
 | `nxe_jwx_jwks_parse_keyval` | Parse a keyval-style JSON map (`{"kid": "<PEM>", ...}`; PEM public keys only) |
+| `nxe_jwx_jwks_parse_enc` | Parse a JWKS document into a decryption keyset (RSA private keys, plus `oct` keys with `NXE_JWX_HAVE_HMAC`) |
 | `nxe_jwx_jwks_count` | Number of usable keys in a keyset |
 | `nxe_jwx_jwks_has_kid` | Whether a given `kid` exists in the keyset |
 | `nxe_jwx_jwks_thumbprint` | RFC 7638 thumbprint (base64url) of the i-th key, cached at parse time |
@@ -75,6 +83,8 @@ See [`src/nxe_jwx.h`](src/nxe_jwx.h) and the subheaders for details.
 | `nxe_jwx_jws_verify` | Verify a token against a keyset |
 | `nxe_jwx_jwks_verify_raw` | Verify a detached signature (raw message + signature bytes) against a keyset, keyed by RFC 7638 thumbprint |
 | `nxe_jwx_jwks_verify_raw_by_kid` | Same as `nxe_jwx_jwks_verify_raw`, but keyed by raw JWK `kid` instead of a thumbprint |
+| `nxe_jwx_jwe_decrypt` | Decrypt a JWE compact serialization into its plaintext |
+| `nxe_jwx_jwe_decode` | Decrypt a JWE whose plaintext is a JSON object into an opaque token |
 | `nxe_jwx_encode` | Issue a signed compact JWS (JWT) |
 | `nxe_jwx_claims_get_*` | Typed accessors for top-level claims (string / integer / boolean / array / object) |
 
@@ -143,6 +153,46 @@ policy (clock-skew tolerance, multiple `aud`, required-claim selection,
   key confusion the way thumbprint selection is; it exists only for
   callers that have already scoped its use to a keyset whose
   provenance they otherwise trust.
+
+## Decryption policy
+
+`nxe_jwx_jwe_decrypt` / `nxe_jwx_jwe_decode` are fail-closed like the
+verifier:
+
+- Only the algorithms listed under Features are accepted; without
+  `NXE_JWX_HAVE_HMAC`, `dir` / `A*KW` / `A*GCMKW` tokens are rejected
+  like any other unsupported `alg`.
+  `RSA1_5`, `ECDH-ES*`, `PBES2-*`, `zip` and any `crit` are rejected.
+- Key selection follows the same kid-strict policy as
+  `nxe_jwx_jws_verify`, and a JWK that declares `alg` is pinned to it.
+  For `dir`, a JWK `alg` equal to the token's `enc` (e.g. `A128GCM`)
+  is also accepted.
+- CBC-HS tokens are authenticated (HMAC, constant-time compare) before
+  any decryption.
+  The unwrapped CEK length must match `enc`.
+- All failures (malformed token, unsupported algorithm, no usable key,
+  authentication failure) collapse to `NGX_DECLINED`.
+  `NGX_ERROR` is reserved for internal failures (allocation failure, or a
+  crypto primitive that could not run) in
+  `nxe_jwx_jwe_decrypt` and for the intermediate-buffer allocation in
+  `nxe_jwx_jwe_decode` (the plaintext is wiped first).
+  `nxe_jwx_jwe_decode` reports a token-build failure (including
+  allocation failure inside `nxe_jwx_decode`) as `NGX_DECLINED`.
+- Keep the decryption keyset (private key material) separate from the
+  verification keyset and never pass it to `nxe_jwx_jws_verify`.
+- `nxe_jwx_jwe_decrypt` returns the plaintext in the pool and does not
+  wipe it; the caller owns it.
+  `nxe_jwx_jwe_decode` wipes it unless a `plaintext` output is given.
+- The token from `nxe_jwx_jwe_decode` carries no signature and must not
+  be passed to `nxe_jwx_jws_verify`.
+  A nested JWT (`cty: JWT` or `application/jwt`) is rejected; use
+  `nxe_jwx_jwe_decrypt`, then `nxe_jwx_decode` and `nxe_jwx_jws_verify`.
+- Successful decryption does not authenticate the sender: with
+  `RSA-OAEP*` anyone holding the public key can produce a valid JWE.
+  Do not treat decrypted claims as a verified identity; when the issuer
+  must be authenticated, use the nested-JWS workflow above.
+- The JWK `key_ops` member is not evaluated; key usage is decided by
+  `use` and `alg` only.
 
 ## Issuing policy
 
@@ -224,6 +274,8 @@ so they appear in the link line exactly once.
 
 `HMAC` / `oct` keys are off by default.  To enable, define
 `NXE_JWX_HAVE_HMAC=1` in the parent module's `CFLAGS`.
+Without it, JWE decryption is limited to `RSA-OAEP*` key management;
+`dir` / `A*KW` / `A*GCMKW` need `oct` keys and are unavailable.
 
 ## Dependencies
 

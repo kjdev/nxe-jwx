@@ -1,0 +1,89 @@
+/*
+ * Copyright (c) Tatsuya Kamijo
+ * Copyright (c) Bengo4.com, Inc.
+ *
+ * nxe_jwx_jwe.h - JWE (RFC 7516) compact-serialization decryption
+ */
+
+#ifndef _NXE_JWX_JWE_H_INCLUDED_
+#define _NXE_JWX_JWE_H_INCLUDED_
+
+
+#include <ngx_config.h>
+#include <ngx_core.h>
+
+
+/*
+ * Decrypt a JWE compact serialization (5 segments) with a keyset
+ * produced by nxe_jwx_jwks_parse_enc().
+ *
+ * Supported "enc": A128GCM, A192GCM, A256GCM,
+ *                  A128CBC-HS256, A192CBC-HS384, A256CBC-HS512.
+ * Supported "alg": RSA-OAEP, RSA-OAEP-256, RSA-OAEP-384, RSA-OAEP-512,
+ *                  and, only when built with NXE_JWX_HAVE_HMAC (they
+ *                  need oct keys):
+ *                  dir, A128KW, A192KW, A256KW,
+ *                  A128GCMKW, A192GCMKW, A256GCMKW.
+ * Everything else (RSA1_5, ECDH-ES*, PBES2-*, "zip", any "crit") is
+ * rejected.
+ *
+ * Key selection follows the same kid-strict policy as
+ * nxe_jwx_jws_verify(): a token kid pins the keys that carry it; an
+ * unknown kid falls back to kid-less keys; no kid tries every
+ * compatible key.  A JWK "alg" must equal the token's alg.  The one
+ * exception is "dir": there a JWK "alg" equal to the token's content
+ * encryption algorithm ("enc", e.g. A128GCM) is accepted as well.
+ *
+ * On success *plaintext points at a pool-allocated buffer.
+ *
+ * Return value:
+ *   NGX_OK        decrypted; the content was encrypted for one of the
+ *                 keys and has not been modified
+ *   NGX_DECLINED  malformed token, unsupported algorithm, no usable
+ *                 key, or authentication failure.  These are
+ *                 indistinguishable to the caller by design
+ *                 (oracle-resistant); the reason is logged at
+ *                 NGX_LOG_DEBUG.
+ *   NGX_ERROR     internal failure while decrypting: allocation failure,
+ *                 or a crypto primitive (cipher context, HMAC, random
+ *                 CEK fallback) that could not run
+ *
+ * The plaintext is not wiped on success; the caller owns it.
+ *
+ * NGX_OK does NOT authenticate the sender.  With RSA-OAEP anyone who
+ * holds the public key can produce a valid JWE with arbitrary content,
+ * so the plaintext must not be trusted as if it were JWS-verified.
+ * When the issuer must be authenticated, use a nested JWT (a signed JWS
+ * inside the JWE) and verify the inner JWS with nxe_jwx_jws_verify().
+ */
+ngx_int_t nxe_jwx_jwe_decrypt(const ngx_str_t *token,
+    const nxe_jwx_jwks_t *keys, ngx_pool_t *pool, ngx_str_t *plaintext);
+
+/*
+ * Decrypt a JWE whose plaintext is a JSON object (the claims set) and
+ * expose it as a token: nxe_jwx_token_header() is the JWE protected
+ * header and nxe_jwx_token_payload() the decrypted claims.  The token
+ * carries no signature and must not be passed to nxe_jwx_jws_verify().
+ *
+ * When "plaintext" is not NULL it receives the decrypted bytes
+ * (pool-allocated); otherwise they are wiped.
+ *
+ * Return values are those of nxe_jwx_jwe_decrypt(), and the same caveat
+ * applies: the claims are not sender-authenticated.  A plaintext that is
+ * not a JSON object yields NGX_DECLINED.  Failing to allocate the
+ * intermediate buffer after decryption wipes the plaintext and yields
+ * NGX_ERROR, whereas a failure reported by the token builder (including
+ * its own allocation failure) is NGX_DECLINED, as it does not report
+ * its cause.
+ *
+ * A nested JWT (cty "JWT" or "application/jwt", compared case-
+ * insensitively) is rejected here with NGX_DECLINED, even when its
+ * plaintext happens to be a JSON object.  Use nxe_jwx_jwe_decrypt() and
+ * pass the plaintext to nxe_jwx_decode() and nxe_jwx_jws_verify().
+ */
+ngx_int_t nxe_jwx_jwe_decode(const ngx_str_t *token,
+    const nxe_jwx_jwks_t *keys, ngx_pool_t *pool, nxe_jwx_token_t **out,
+    ngx_str_t *plaintext);
+
+
+#endif /* _NXE_JWX_JWE_H_INCLUDED_ */

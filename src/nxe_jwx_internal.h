@@ -56,6 +56,14 @@ ngx_int_t nxe_jwx_encode_b64url(ngx_str_t *dst, const ngx_str_t *src,
  * fed to EVP_DigestVerify*; the signature buffer is the base64url-decoded
  * signature.
  */
+
+/*
+ * Like nxe_jwx_decode(), but does not retain the signing input, so a
+ * decrypted JWE payload is not copied into the pool.  The resulting token
+ * cannot be verified.
+ */
+nxe_jwx_token_t *nxe_jwx_decode_secret(const ngx_str_t *token_str,
+    ngx_pool_t *pool);
 ngx_str_t *nxe_jwx_token_signing_input(nxe_jwx_token_t *token);
 ngx_str_t *nxe_jwx_token_signature(nxe_jwx_token_t *token);
 
@@ -99,6 +107,8 @@ struct nxe_jwx_key_s {
 
 
 ngx_uint_t            nxe_jwx_jwks_size_internal(const nxe_jwx_jwks_t *jwks);
+/* 1 for a keyset from nxe_jwx_jwks_parse_enc(); the verifiers refuse it. */
+ngx_flag_t            nxe_jwx_jwks_for_enc(const nxe_jwx_jwks_t *jwks);
 struct nxe_jwx_key_s *nxe_jwx_jwks_key_at(const nxe_jwx_jwks_t *jwks,
     ngx_uint_t i);
 

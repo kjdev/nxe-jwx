@@ -15,7 +15,8 @@
 # and should be appended to the parent module's ngx_module_* lists.
 #
 # Optional: set NXE_JWX_HAVE_HMAC=1 (e.g. via CFLAGS) to enable
-# HS256/384/512 and oct-type JWK support.  Off by default.
+# HS256/384/512, oct-type JWK support and JWE decryption.  Off by
+# default.
 
 if [ -z "$nxe_jwx_dir" ]; then
     echo "$0: error: nxe_jwx_dir is not set" >&2
@@ -43,6 +44,7 @@ nxe_jwx_module_deps="\
   $nxe_jwx_dir/src/nxe_jwx_decode.h \
   $nxe_jwx_dir/src/nxe_jwx_jwks.h \
   $nxe_jwx_dir/src/nxe_jwx_jws.h \
+  $nxe_jwx_dir/src/nxe_jwx_jwe.h \
   $nxe_jwx_dir/src/nxe_jwx_claims.h \
   $nxe_jwx_dir/src/nxe_jwx_internal.h \
   $nxe_jwx_dir/src/nxe_jwx_thumbprint.h \
@@ -51,6 +53,7 @@ nxe_jwx_module_srcs="\
   $nxe_jwx_dir/src/nxe_jwx_decode.c \
   $nxe_jwx_dir/src/nxe_jwx_jwks.c \
   $nxe_jwx_dir/src/nxe_jwx_jws.c \
+  $nxe_jwx_dir/src/nxe_jwx_jwe.c \
   $nxe_jwx_dir/src/nxe_jwx_claims.c \
   $nxe_jwx_dir/src/nxe_jwx_thumbprint.c \
 "

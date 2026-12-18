@@ -24,6 +24,7 @@
 #include <openssl/bn.h>
 #include <openssl/crypto.h>
 #include <openssl/ec.h>
+#include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/objects.h>
 #include <openssl/pem.h>
@@ -51,6 +52,9 @@ struct nxe_jwx_jwks_s {
     struct nxe_jwx_key_s *keys;     /* allocated on pool */
     ngx_uint_t            nkeys;
 
+    /* Decryption keyset (parse_enc): never usable for verification. */
+    ngx_flag_t            for_enc;
+
     /*
      * Pool cleanup handle registered by nxe_jwx_jwks_alloc.  Retained
      * so nxe_jwx_jwks_free can disarm it (handler := NULL) and release
@@ -58,6 +62,19 @@ struct nxe_jwx_jwks_s {
      */
     ngx_pool_cleanup_t *cln;
 };
+
+
+/*
+ * Which keys a document parse selects.  The two modes read the same
+ * JWKS but never produce the same keyset: a verification keyset holds
+ * public material only, while a decryption keyset holds the private
+ * RSA keys and symmetric secrets that JWE needs.  Keeping them apart
+ * means private key material never reaches the signature verifier.
+ */
+typedef enum {
+    NXE_JWX_PARSE_SIG = 0,
+    NXE_JWX_PARSE_ENC
+} nxe_jwx_parse_mode_t;
 
 
 /* === Curve table (EC keys) === */
@@ -136,7 +153,7 @@ nxe_jwx_b64url_field(nxe_json_t *parent, const char *name,
     nxe_json_t *node;
     ngx_str_t src;
     ngx_str_t src_mut;
-    size_t decoded_max;
+    size_t decoded_max, i;
 
     out->data = NULL;
     out->len = 0;
@@ -150,6 +167,23 @@ nxe_jwx_b64url_field(nxe_json_t *parent, const char *name,
         return NGX_DECLINED;
     }
 
+    /*
+     * ngx_decode_base64url stops at the first '=' and ignores the rest, so
+     * the whole value is checked against the unpadded alphabet first.
+     */
+    for (i = 0; i < src.len; i++) {
+        u_char ch = src.data[i];
+
+        if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
+              || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_'))
+        {
+            ngx_log_error(NGX_LOG_WARN, nxe_jwx_log(pool), 0,
+                          "nxe_jwx: JWK field \"%s\" is not unpadded "
+                          "base64url", name);
+            return NGX_ERROR;
+        }
+    }
+
     decoded_max = ngx_base64_decoded_length(src.len);
     out->data = ngx_pnalloc(pool, decoded_max);
     if (out->data == NULL) {
@@ -159,6 +193,9 @@ nxe_jwx_b64url_field(nxe_json_t *parent, const char *name,
     src_mut.len = src.len;
 
     if (ngx_decode_base64url(out, &src_mut) != NGX_OK) {
+        ngx_log_error(NGX_LOG_WARN, nxe_jwx_log(pool), 0,
+                      "nxe_jwx: JWK field \"%s\" has an invalid base64url "
+                      "length", name);
         return NGX_ERROR;
     }
 
@@ -387,6 +424,167 @@ err:
 
 
 /*
+ * Build an RSA private-key EVP_PKEY for JWE decryption.
+ *
+ * bn[] is indexed by the NXE_JWX_RSA_* constants below.  n, e and d are
+ * mandatory; the CRT parameters (p, q, dp, dq, qi) are either all set
+ * or all NULL (RFC 7518 section 6.3.2 requires them to be given
+ * together).  Like nxe_jwx_build_rsa_key, ownership of the BIGNUMs
+ * stays with the caller on both OpenSSL branches.
+ */
+enum {
+    NXE_JWX_RSA_N = 0, NXE_JWX_RSA_E, NXE_JWX_RSA_D,
+    NXE_JWX_RSA_P, NXE_JWX_RSA_Q,
+    NXE_JWX_RSA_DP, NXE_JWX_RSA_DQ, NXE_JWX_RSA_QI,
+    NXE_JWX_RSA_NPARTS
+};
+
+
+static EVP_PKEY *
+nxe_jwx_build_rsa_private_key(const BIGNUM *bn[NXE_JWX_RSA_NPARTS],
+    ngx_log_t *log)
+{
+    EVP_PKEY *pkey = NULL;
+    ngx_flag_t crt = bn[NXE_JWX_RSA_P] != NULL;
+
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+    EVP_PKEY_CTX *ctx = NULL;
+    OSSL_PARAM_BLD *bld = NULL;
+    OSSL_PARAM *params = NULL;
+
+    bld = OSSL_PARAM_BLD_new();
+    if (bld == NULL) {
+        goto out;
+    }
+    if (!OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_N,
+                                bn[NXE_JWX_RSA_N])
+        || !OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_E,
+                                   bn[NXE_JWX_RSA_E])
+        || !OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_D,
+                                   bn[NXE_JWX_RSA_D]))
+    {
+        goto out;
+    }
+    if (crt
+        && (!OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_FACTOR1,
+                                    bn[NXE_JWX_RSA_P])
+            || !OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_FACTOR2,
+                                       bn[NXE_JWX_RSA_Q])
+            || !OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_EXPONENT1,
+                                       bn[NXE_JWX_RSA_DP])
+            || !OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_EXPONENT2,
+                                       bn[NXE_JWX_RSA_DQ])
+            || !OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_RSA_COEFFICIENT1,
+                                       bn[NXE_JWX_RSA_QI])))
+    {
+        goto out;
+    }
+    params = OSSL_PARAM_BLD_to_param(bld);
+    if (params == NULL) {
+        goto out;
+    }
+
+    ctx = EVP_PKEY_CTX_new_from_name(NULL, "RSA", NULL);
+    if (ctx == NULL) {
+        goto out;
+    }
+    if (EVP_PKEY_fromdata_init(ctx) <= 0
+        || EVP_PKEY_fromdata(ctx, &pkey, EVP_PKEY_KEYPAIR, params) <= 0)
+    {
+        pkey = NULL;
+        goto out;
+    }
+
+out:
+    /* The values hold d and the CRT values; OSSL_PARAM_free() keeps them. */
+    if (params != NULL) {
+        OSSL_PARAM *prm;
+
+        for (prm = params; prm->key != NULL; prm++) {
+            if (prm->data != NULL) {
+                OPENSSL_cleanse(prm->data, prm->data_size);
+            }
+        }
+    }
+    OSSL_PARAM_free(params);
+    OSSL_PARAM_BLD_free(bld);
+    EVP_PKEY_CTX_free(ctx);
+    if (pkey == NULL) {
+        ngx_log_error(NGX_LOG_ERR, log, 0,
+                      "nxe_jwx: EVP_PKEY_fromdata(RSA private) failed");
+    }
+    return pkey;
+#else
+    RSA *rsa = NULL;
+    BIGNUM *dup[NXE_JWX_RSA_NPARTS] = { NULL };
+    int i;
+
+    for (i = 0; i < NXE_JWX_RSA_NPARTS; i++) {
+        if (bn[i] != NULL) {
+            dup[i] = BN_dup(bn[i]);
+            if (dup[i] == NULL) {
+                goto err;
+            }
+            /* d, p, q and the CRT exponents are secret. */
+            if (i >= NXE_JWX_RSA_D) {
+                BN_set_flags(dup[i], BN_FLG_CONSTTIME);
+            }
+        }
+    }
+
+    rsa = RSA_new();
+    if (rsa == NULL) {
+        goto err;
+    }
+    /* Each set0 call takes ownership of the BNs it accepts. */
+    if (RSA_set0_key(rsa, dup[NXE_JWX_RSA_N], dup[NXE_JWX_RSA_E],
+                     dup[NXE_JWX_RSA_D]) != 1)
+    {
+        goto err;
+    }
+    dup[NXE_JWX_RSA_N] = dup[NXE_JWX_RSA_E] = dup[NXE_JWX_RSA_D] = NULL;
+
+    if (crt) {
+        if (RSA_set0_factors(rsa, dup[NXE_JWX_RSA_P], dup[NXE_JWX_RSA_Q])
+            != 1)
+        {
+            goto err;
+        }
+        dup[NXE_JWX_RSA_P] = dup[NXE_JWX_RSA_Q] = NULL;
+
+        if (RSA_set0_crt_params(rsa, dup[NXE_JWX_RSA_DP],
+                                dup[NXE_JWX_RSA_DQ], dup[NXE_JWX_RSA_QI])
+            != 1)
+        {
+            goto err;
+        }
+        dup[NXE_JWX_RSA_DP] = dup[NXE_JWX_RSA_DQ] = dup[NXE_JWX_RSA_QI] = NULL;
+    }
+
+    pkey = EVP_PKEY_new();
+    if (pkey == NULL) {
+        goto err;
+    }
+    if (EVP_PKEY_assign_RSA(pkey, rsa) != 1) {
+        EVP_PKEY_free(pkey);
+        pkey = NULL;
+        goto err;
+    }
+    return pkey;
+
+err:
+    RSA_free(rsa);
+    for (i = 0; i < NXE_JWX_RSA_NPARTS; i++) {
+        BN_clear_free(dup[i]);
+    }
+    ngx_log_error(NGX_LOG_ERR, log, 0,
+                  "nxe_jwx: failed to assemble RSA private EVP_PKEY");
+    return NULL;
+#endif
+}
+
+
+/*
  * Build an EVP_PKEY from EC public-key components (crv, x, y).
  *
  * `point` is the SEC1 uncompressed point: 0x04 || X || Y.
@@ -596,6 +794,387 @@ nxe_jwx_parse_rsa(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
 }
 
 
+/*
+ * Number of random bases tried after the fixed ones.  The bases a wrong d
+ * round-trips form a proper subgroup (at most half of the group), so each
+ * random base halves the chance of a false accept.
+ */
+#define NXE_JWX_RSA_CHECK_ROUNDS  8
+
+/* NGX_OK: prime, NGX_DECLINED: composite, NGX_ERROR: OpenSSL failure */
+static ngx_int_t
+nxe_jwx_bn_is_prime(const BIGNUM *a, BN_CTX *ctx)
+{
+    int rc;
+
+#if OPENSSL_VERSION_NUMBER < 0x30000000L
+    rc = BN_is_prime_ex(a, BN_prime_checks, ctx, NULL);
+#else
+    rc = BN_check_prime(a, ctx, NULL);
+#endif
+    if (rc < 0) {
+        return NGX_ERROR;
+    }
+    return rc == 1 ? NGX_OK : NGX_DECLINED;
+}
+
+/*
+ * Checks that d inverts e for n, i.e. (m^e)^d == m (mod n).  OpenSSL imports
+ * n, e and d without testing that they belong together, and a key without
+ * CRT parameters has nothing else to catch a d copied from another key,
+ * which would load fine and only fail when a token is decrypted.
+ *
+ * A single base is not enough: d may round-trip 2 when e*d == 1 only modulo
+ * the (small) order of 2.  With p and q the relation is checked exactly
+ * (p, q distinct primes, p*q == n, e*d == 1 mod lcm(p-1, q-1)); composite
+ * factors would make that relation insufficient, so they are rejected.
+ * Without p and q the bases 2 and n-1 plus random ones are tried.
+ *
+ * NGX_OK: consistent, NGX_DECLINED: not an RSA private key triple,
+ * NGX_ERROR: allocation or OpenSSL failure.
+ */
+static ngx_int_t
+nxe_jwx_rsa_check_private_exp(const BIGNUM *n, const BIGNUM *e,
+    const BIGNUM *d, const BIGNUM *p, const BIGNUM *q)
+{
+    BN_CTX *ctx;
+    BIGNUM *m, *c, *r, *p1, *q1, *g;
+    ngx_int_t ret = NGX_ERROR, rc;
+    int round;
+
+    /* the constant-time exponentiation below needs an odd modulus */
+    if (!BN_is_odd(n)) {
+        return NGX_DECLINED;
+    }
+
+    /*
+     * e must be an odd integer in [3, n-1]: an even e cannot be coprime to
+     * the group order, and the random-base probe below only means something
+     * for a valid public exponent.
+     */
+    if (!BN_is_odd(e) || BN_is_one(e) || BN_is_negative(e)
+        || BN_cmp(e, n) >= 0)
+    {
+        return NGX_DECLINED;
+    }
+
+    ctx = BN_CTX_new();
+    m = BN_new();
+    c = BN_new();
+    r = BN_new();
+    p1 = BN_new();
+    q1 = BN_new();
+    g = BN_new();
+    if (ctx == NULL || m == NULL || c == NULL || r == NULL
+        || p1 == NULL || q1 == NULL || g == NULL)
+    {
+        goto done;
+    }
+
+    if (p != NULL && q != NULL) {
+        /* r = p*q, g = gcd(p-1, q-1), c = lcm = (p-1)*(q-1)/g */
+        if (!BN_mul(r, p, q, ctx)) {
+            goto done;
+        }
+        if (BN_cmp(r, n) != 0) {
+            ret = NGX_DECLINED;
+            goto done;
+        }
+        if (!BN_sub(p1, p, BN_value_one()) || !BN_sub(q1, q, BN_value_one())) {
+            goto done;
+        }
+        /* p or q == 1 is a malformed key, not an internal failure */
+        if (BN_is_zero(p1) || BN_is_zero(q1) || BN_cmp(p, q) == 0) {
+            ret = NGX_DECLINED;
+            goto done;
+        }
+
+        /* the lcm relation below is exact only for distinct primes */
+        rc = nxe_jwx_bn_is_prime(p, ctx);
+        if (rc == NGX_OK) {
+            rc = nxe_jwx_bn_is_prime(q, ctx);
+        }
+        if (rc != NGX_OK) {
+            ret = rc;
+            goto done;
+        }
+
+        if (!BN_gcd(g, p1, q1, ctx)
+            || !BN_mul(c, p1, q1, ctx)
+            || !BN_div(c, NULL, c, g, ctx)
+            || !BN_mod_mul(r, e, d, c, ctx))
+        {
+            goto done;
+        }
+        ret = BN_is_one(r) ? NGX_OK : NGX_DECLINED;
+        goto done;
+    }
+
+    /* round 0: m = 2, round 1: m = n-1, then random m in [2, n-2] */
+    for (round = 0; round < 2 + NXE_JWX_RSA_CHECK_ROUNDS; round++) {
+        if (round == 0) {
+            if (!BN_set_word(m, 2)) {
+                goto done;
+            }
+        } else if (round == 1) {
+            if (!BN_sub(m, n, BN_value_one())) {
+                goto done;
+            }
+        } else {
+            if (!BN_sub(p1, n, BN_value_one())
+                || !BN_rand_range(m, p1))
+            {
+                goto done;
+            }
+            if (BN_cmp(m, BN_value_one()) <= 0 && !BN_set_word(m, 3)) {
+                goto done;
+            }
+        }
+        if (!BN_mod_exp(c, m, e, n, ctx)
+            || !BN_mod_exp_mont_consttime(r, c, d, n, ctx, NULL))
+        {
+            goto done;
+        }
+        if (BN_cmp(r, m) != 0) {
+            ret = NGX_DECLINED;
+            goto done;
+        }
+    }
+    ret = NGX_OK;
+
+done:
+    if (ret == NGX_ERROR) {
+        ERR_clear_error();
+    }
+
+    BN_clear_free(g);
+    BN_clear_free(q1);
+    BN_clear_free(p1);
+    BN_clear_free(r);
+    BN_clear_free(c);
+    BN_clear_free(m);
+    BN_CTX_free(ctx);
+
+    return ret;
+}
+
+
+/*
+ * Checks dp == d mod (p-1), dq == d mod (q-1), qi * q == 1 mod p and
+ * qi < p.
+ * OpenSSL imports the CRT values without relating them to p, q and d, so
+ * an inconsistent set would load and only fail when a token is decrypted.
+ *
+ * NGX_OK: consistent, NGX_DECLINED: inconsistent, NGX_ERROR: failure.
+ */
+static ngx_int_t
+nxe_jwx_rsa_check_crt(const BIGNUM *bn[NXE_JWX_RSA_NPARTS])
+{
+    BN_CTX *ctx;
+    BIGNUM *t, *m;
+    ngx_int_t ret = NGX_ERROR;
+
+    ctx = BN_CTX_new();
+    t = BN_new();
+    m = BN_new();
+    if (ctx == NULL || t == NULL || m == NULL) {
+        goto done;
+    }
+
+    if (!BN_sub(m, bn[NXE_JWX_RSA_P], BN_value_one())
+        || !BN_nnmod(t, bn[NXE_JWX_RSA_D], m, ctx))
+    {
+        goto done;
+    }
+    if (BN_cmp(t, bn[NXE_JWX_RSA_DP]) != 0) {
+        ret = NGX_DECLINED;
+        goto done;
+    }
+
+    if (!BN_sub(m, bn[NXE_JWX_RSA_Q], BN_value_one())
+        || !BN_nnmod(t, bn[NXE_JWX_RSA_D], m, ctx))
+    {
+        goto done;
+    }
+    if (BN_cmp(t, bn[NXE_JWX_RSA_DQ]) != 0) {
+        ret = NGX_DECLINED;
+        goto done;
+    }
+
+    /* RFC 8017 3.2: qi + p would satisfy the congruence but is out of range */
+    if (BN_cmp(bn[NXE_JWX_RSA_QI], bn[NXE_JWX_RSA_P]) >= 0) {
+        ret = NGX_DECLINED;
+        goto done;
+    }
+
+    if (!BN_mod_mul(t, bn[NXE_JWX_RSA_QI], bn[NXE_JWX_RSA_Q],
+                    bn[NXE_JWX_RSA_P], ctx))
+    {
+        goto done;
+    }
+    ret = BN_is_one(t) ? NGX_OK : NGX_DECLINED;
+
+done:
+    if (ret == NGX_ERROR) {
+        ERR_clear_error();
+    }
+    BN_clear_free(m);
+    BN_clear_free(t);
+    BN_CTX_free(ctx);
+    return ret;
+}
+
+
+/*
+ * Parse an RSA JWK that carries private material, for the decryption
+ * keyset.  A JWK without "d" is a public key and is skipped: it cannot
+ * decrypt anything.  The CRT parameters are optional but all-or-none.
+ */
+static ngx_int_t
+nxe_jwx_parse_rsa_private(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
+    ngx_pool_t *pool, ngx_log_t *log)
+{
+    static const char *names[NXE_JWX_RSA_NPARTS] = {
+        "n", "e", "d", "p", "q", "dp", "dq", "qi"
+    };
+    BIGNUM *bn[NXE_JWX_RSA_NPARTS] = { NULL };
+    ngx_str_t bytes;
+    ngx_uint_t present_crt = 0;
+    ngx_int_t rc, ret = NGX_DECLINED;
+    int i, n_bits;
+
+    /* multi-prime keys cannot be rebuilt from p, q only */
+    if (nxe_json_object_get(jwk, "oth") != NULL) {
+        ngx_log_error(NGX_LOG_WARN, log, 0,
+                      "nxe_jwx: multi-prime RSA jwk ('oth') is not supported");
+        return NGX_DECLINED;
+    }
+
+    /*
+     * Checked before any field is decoded so that a malformed public-only
+     * entry is skipped instead of failing the whole document.
+     */
+    if (nxe_json_object_get(jwk, "d") == NULL) {
+        ngx_log_error(NGX_LOG_INFO, log, 0,
+                      "nxe_jwx: RSA jwk has no private exponent 'd'; "
+                      "skipped for decryption");
+        return NGX_DECLINED;
+    }
+
+    for (i = 0; i < NXE_JWX_RSA_NPARTS; i++) {
+        rc = nxe_jwx_b64url_field(jwk, names[i], &bytes, pool);
+        if (rc == NGX_ERROR) {
+            ret = NGX_ERROR;
+            goto out;
+        }
+        if (rc != NGX_OK) {
+            /* the helper returns DECLINED for absent and invalid alike */
+            if (i >= NXE_JWX_RSA_P
+                && nxe_json_object_get(jwk, names[i]) != NULL)
+            {
+                ngx_log_error(NGX_LOG_WARN, log, 0,
+                              "nxe_jwx: RSA jwk has an invalid CRT "
+                              "parameter '%s'", names[i]);
+                goto out;
+            }
+            continue;
+        }
+
+        bn[i] = BN_bin2bn(bytes.data, (int) bytes.len, NULL);
+        /* The decoded bytes live in the pool; do not leave secrets there. */
+        OPENSSL_cleanse(bytes.data, bytes.len);
+        if (bn[i] == NULL) {
+            ret = NGX_ERROR;
+            goto out;
+        }
+        if (i >= NXE_JWX_RSA_D) {
+            BN_set_flags(bn[i], BN_FLG_CONSTTIME);
+        }
+        if (i >= NXE_JWX_RSA_P) {
+            present_crt++;
+        }
+    }
+
+    if (bn[NXE_JWX_RSA_N] == NULL || bn[NXE_JWX_RSA_E] == NULL
+        || bn[NXE_JWX_RSA_D] == NULL)
+    {
+        ngx_log_error(NGX_LOG_WARN, log, 0,
+                      "nxe_jwx: RSA jwk missing or invalid 'n', 'e' or 'd'");
+        goto out;
+    }
+    if (present_crt != 0 && present_crt != 5) {
+        ngx_log_error(NGX_LOG_WARN, log, 0,
+                      "nxe_jwx: RSA jwk has an incomplete set of CRT "
+                      "parameters (p, q, dp, dq, qi)");
+        goto out;
+    }
+
+    n_bits = BN_num_bits(bn[NXE_JWX_RSA_N]);
+    if (n_bits < NXE_JWX_MIN_RSA_BITS || n_bits > NXE_JWX_MAX_RSA_BITS) {
+        ngx_log_error(NGX_LOG_ERR, log, 0,
+                      "nxe_jwx: RSA modulus %d bits is outside [%ui, %ui]",
+                      n_bits,
+                      (ngx_uint_t) NXE_JWX_MIN_RSA_BITS,
+                      (ngx_uint_t) NXE_JWX_MAX_RSA_BITS);
+        goto out;
+    }
+
+    /* 0 < d < n, the same bound OpenSSL's private key check applies */
+    if (BN_is_zero(bn[NXE_JWX_RSA_D]) || BN_is_negative(bn[NXE_JWX_RSA_D])
+        || BN_cmp(bn[NXE_JWX_RSA_D], bn[NXE_JWX_RSA_N]) >= 0)
+    {
+        ngx_log_error(NGX_LOG_WARN, log, 0,
+                      "nxe_jwx: RSA jwk private exponent 'd' is out of "
+                      "range (0 < d < n)");
+        goto out;
+    }
+
+    rc = nxe_jwx_rsa_check_private_exp(bn[NXE_JWX_RSA_N], bn[NXE_JWX_RSA_E],
+                                       bn[NXE_JWX_RSA_D],
+                                       bn[NXE_JWX_RSA_P],
+                                       bn[NXE_JWX_RSA_Q]);
+    if (rc != NGX_OK) {
+        if (rc == NGX_DECLINED) {
+            ngx_log_error(NGX_LOG_WARN, log, 0,
+                          "nxe_jwx: RSA jwk private exponent 'd' does not "
+                          "match 'n' and 'e'");
+        } else {
+            ret = NGX_ERROR;
+        }
+        goto out;
+    }
+
+    if (present_crt == 5) {
+        rc = nxe_jwx_rsa_check_crt((const BIGNUM **) bn);
+        if (rc != NGX_OK) {
+            if (rc == NGX_DECLINED) {
+                ngx_log_error(NGX_LOG_WARN, log, 0,
+                              "nxe_jwx: RSA jwk CRT parameters do not match "
+                              "'p', 'q' and 'd'");
+            } else {
+                ret = NGX_ERROR;
+            }
+            goto out;
+        }
+    }
+
+    k->pkey = nxe_jwx_build_rsa_private_key((const BIGNUM **) bn, log);
+    if (k->pkey == NULL) {
+        ret = NGX_ERROR;
+        goto out;
+    }
+
+    k->kty = NXE_JWX_KTY_RSA;
+    ret = NGX_OK;
+
+out:
+    for (i = 0; i < NXE_JWX_RSA_NPARTS; i++) {
+        BN_clear_free(bn[i]);
+    }
+    return ret;
+}
+
+
 static ngx_int_t
 nxe_jwx_parse_ec(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
     ngx_pool_t *pool, ngx_log_t *log)
@@ -727,7 +1306,7 @@ nxe_jwx_parse_oct(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
  */
 static ngx_int_t
 nxe_jwx_parse_one_key(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
-    ngx_pool_t *pool, ngx_log_t *log)
+    ngx_pool_t *pool, ngx_log_t *log, nxe_jwx_parse_mode_t mode)
 {
     ngx_str_t kty;
     ngx_str_t use;
@@ -749,10 +1328,12 @@ nxe_jwx_parse_one_key(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
      */
     if (nxe_jwx_string_field(jwk, "use", &use) == NGX_OK
         && use.len == 3
-        && ngx_strncmp(use.data, "enc", 3) == 0)
+        && ngx_strncmp(use.data, mode == NXE_JWX_PARSE_SIG ? "enc" : "sig",
+                       3) == 0)
     {
         ngx_log_error(NGX_LOG_INFO, log, 0,
-                      "nxe_jwx: skipping JWK with use=\"enc\"");
+                      "nxe_jwx: skipping JWK with use=\"%s\"",
+                      mode == NXE_JWX_PARSE_SIG ? "enc" : "sig");
         return NGX_DECLINED;
     }
 
@@ -770,7 +1351,18 @@ nxe_jwx_parse_one_key(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
                       "nxe_jwx: JWK has an empty \"kid\"; skipped");
         return NGX_DECLINED;
     }
-    (void) nxe_jwx_string_field(jwk, "alg", &k->alg);
+    rc = nxe_jwx_string_field(jwk, "alg", &k->alg);
+    if (mode == NXE_JWX_PARSE_ENC && nxe_json_object_get(jwk, "alg") != NULL
+        && (rc != NGX_OK || k->alg.len == 0))
+    {
+        /*
+         * The decryptor treats an empty alg as "no pin", so an invalid
+         * value must not be stored as one.
+         */
+        ngx_log_error(NGX_LOG_WARN, log, 0,
+                      "nxe_jwx: JWK has an invalid \"alg\"; skipped");
+        return NGX_DECLINED;
+    }
     (void) nxe_jwx_string_field(jwk, "crv", &k->crv);
 
     /*
@@ -785,8 +1377,24 @@ nxe_jwx_parse_one_key(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
         return NGX_ERROR;
     }
 
+    if (mode == NXE_JWX_PARSE_ENC
+        && !(kty.len == 3 && ngx_strncmp(kty.data, "RSA", 3) == 0)
+#if (NXE_JWX_HAVE_HMAC)
+        && !(kty.len == 3 && ngx_strncmp(kty.data, "oct", 3) == 0)
+#endif
+        )
+    {
+        /* No supported JWE key management algorithm uses EC / OKP keys. */
+        ngx_log_error(NGX_LOG_INFO, log, 0,
+                      "nxe_jwx: kty \"%V\" is not usable for decryption",
+                      &kty);
+        return NGX_DECLINED;
+    }
+
     if (kty.len == 3 && ngx_strncmp(kty.data, "RSA", 3) == 0) {
-        rc = nxe_jwx_parse_rsa(k, jwk, pool, log);
+        rc = mode == NXE_JWX_PARSE_ENC
+             ? nxe_jwx_parse_rsa_private(k, jwk, pool, log)
+             : nxe_jwx_parse_rsa(k, jwk, pool, log);
     } else if (kty.len == 2 && ngx_strncmp(kty.data, "EC", 2) == 0) {
         rc = nxe_jwx_parse_ec(k, jwk, pool, log);
     } else if (kty.len == 3 && ngx_strncmp(kty.data, "OKP", 3) == 0) {
@@ -840,8 +1448,9 @@ nxe_jwx_jwks_alloc(ngx_pool_t *pool, ngx_uint_t capacity)
 }
 
 
-nxe_jwx_jwks_t *
-nxe_jwx_jwks_parse(const ngx_str_t *jwks_json, ngx_pool_t *pool)
+static nxe_jwx_jwks_t *
+nxe_jwx_jwks_parse_doc(const ngx_str_t *jwks_json, ngx_pool_t *pool,
+    nxe_jwx_parse_mode_t mode)
 {
     nxe_jwx_jwks_t *jwks;
     nxe_json_t *root, *keys_node, *jwk;
@@ -897,6 +1506,7 @@ nxe_jwx_jwks_parse(const ngx_str_t *jwks_json, ngx_pool_t *pool)
         nxe_json_free(root);
         return NULL;
     }
+    jwks->for_enc = mode == NXE_JWX_PARSE_ENC;
 
     for (i = 0; i < nkeys; i++) {
         ngx_int_t rc;
@@ -908,11 +1518,13 @@ nxe_jwx_jwks_parse(const ngx_str_t *jwks_json, ngx_pool_t *pool)
             continue;
         }
 
-        rc = nxe_jwx_parse_one_key(&jwks->keys[jwks->nkeys], jwk, pool, log);
+        rc = nxe_jwx_parse_one_key(&jwks->keys[jwks->nkeys], jwk, pool, log,
+                                   mode);
         if (rc == NGX_OK) {
             jwks->nkeys++;
         } else if (rc == NGX_ERROR) {
             nxe_json_free(root);
+            nxe_jwx_jwks_free(jwks);
             return NULL;
         }
         /* NGX_DECLINED: skip this key, keep going. */
@@ -927,6 +1539,20 @@ nxe_jwx_jwks_parse(const ngx_str_t *jwks_json, ngx_pool_t *pool)
     }
 
     return jwks;
+}
+
+
+nxe_jwx_jwks_t *
+nxe_jwx_jwks_parse(const ngx_str_t *jwks_json, ngx_pool_t *pool)
+{
+    return nxe_jwx_jwks_parse_doc(jwks_json, pool, NXE_JWX_PARSE_SIG);
+}
+
+
+nxe_jwx_jwks_t *
+nxe_jwx_jwks_parse_enc(const ngx_str_t *jwks_json, ngx_pool_t *pool)
+{
+    return nxe_jwx_jwks_parse_doc(jwks_json, pool, NXE_JWX_PARSE_ENC);
 }
 
 
@@ -1347,6 +1973,13 @@ ngx_uint_t
 nxe_jwx_jwks_size_internal(const nxe_jwx_jwks_t *jwks)
 {
     return jwks != NULL ? jwks->nkeys : 0;
+}
+
+
+ngx_flag_t
+nxe_jwx_jwks_for_enc(const nxe_jwx_jwks_t *jwks)
+{
+    return jwks != NULL && jwks->for_enc;
 }
 
 
