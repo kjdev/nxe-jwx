@@ -4348,6 +4348,7 @@ TEST(jws_kid_match_pins_to_that_key){
     doc = test_jwks_build(parts, 2, pool);
     jwks = nxe_jwx_jwks_parse(&doc, pool);
     ASSERT(jwks != NULL);
+    ASSERT_EQ_INT(nxe_jwx_jwks_count(jwks), 2);
 
     signing = test_signing_input(
         "{\"alg\":\"RS256\",\"kid\":\"a\"}",
