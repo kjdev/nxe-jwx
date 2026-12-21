@@ -76,6 +76,12 @@ ngx_str_t test_jwk_oct(const u_char *secret, size_t len, const char *kid,
 /* Raw members (e.g. ",\"zip\":\"DEF\"") appended to the protected header. */
 extern const char *test_jwe_extra_hdr;
 extern const char *test_jwe_hdr_override;
+/* Wrap a CEK of this length instead of the one "enc" requires (0: off). */
+extern size_t test_jwe_oaep_cek_len;
+extern size_t test_jwe_gcmkw_iv_len;
+extern size_t test_jwe_gcmkw_tag_len;
+/* Content iv length used to encrypt and authenticate (0: default). */
+extern size_t test_jwe_iv_len;
 
 ngx_str_t test_jwe_build(const char *alg, const char *enc, const char *kid,
     const u_char *kek, size_t kek_len, EVP_PKEY *rsa_pub,

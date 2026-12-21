@@ -900,8 +900,8 @@ test_pem_privkey(EVP_PKEY *pkey, ngx_pool_t *pool)
 
 static int
 jwe_t_gcm_encrypt(const EVP_CIPHER *c, const u_char *key, const u_char *iv,
-    const u_char *aad, size_t aad_len, const u_char *in, size_t in_len,
-    u_char *out, u_char *tag)
+    size_t iv_len, const u_char *aad, size_t aad_len, const u_char *in,
+    size_t in_len, u_char *out, u_char *tag, size_t tag_len)
 {
     EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
     int l = 0, l2 = 0, la = 0, ok;
@@ -911,14 +911,16 @@ jwe_t_gcm_encrypt(const EVP_CIPHER *c, const u_char *key, const u_char *iv,
     }
 
     ok = EVP_EncryptInit_ex(ctx, c, NULL, NULL, NULL) == 1
-         && EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12, NULL) == 1
+         && EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, (int) iv_len,
+                                NULL) == 1
          && EVP_EncryptInit_ex(ctx, NULL, NULL, key, iv) == 1
          && (aad_len == 0
              || EVP_EncryptUpdate(ctx, NULL, &la, aad, (int) aad_len) == 1)
          && (in_len == 0
              || EVP_EncryptUpdate(ctx, out, &l, in, (int) in_len) == 1)
          && EVP_EncryptFinal_ex(ctx, out + l, &l2) == 1
-         && EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, tag) == 1;
+         && EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, (int) tag_len,
+                                tag) == 1;
     EVP_CIPHER_CTX_free(ctx);
     return ok;
 }
@@ -933,15 +935,41 @@ const char *test_jwe_extra_hdr = NULL;
  */
 const char *test_jwe_hdr_override = NULL;
 
+/*
+ * When non-zero, RSA-OAEP wraps only this many bytes of the CEK so the
+ * unwrapped key length disagrees with "enc" while the content stays
+ * encrypted under the full CEK.
+ */
+size_t test_jwe_oaep_cek_len = 0;
+
+/*
+ * When non-zero, GCMKW wraps the CEK with a key-wrap iv / tag of this many
+ * bytes (default 12 / 16).  The wrapped key authenticates under the shorter
+ * values, so only the library's length check can reject the token.
+ */
+size_t test_jwe_gcmkw_iv_len = 0;
+size_t test_jwe_gcmkw_tag_len = 0;
+
+/*
+ * When non-zero, the content is encrypted and authenticated with an iv of
+ * this many bytes (default 12 for GCM, 16 for CBC-HS; at most 32), so only
+ * the library's length check can reject the token.  CBC-HS needs at least 16:
+ * the cipher always reads 16 bytes, so a shorter iv does not authenticate.
+ */
+size_t test_jwe_iv_len = 0;
+
 ngx_str_t
 test_jwe_build(const char *alg, const char *enc, const char *kid,
     const u_char *kek, size_t kek_len, EVP_PKEY *rsa_pub,
     const u_char *pt, size_t pt_len, ngx_pool_t *pool)
 {
     ngx_str_t empty = { 0, NULL }, hdr_b64, ek_b64, iv_b64, ct_b64, tag_b64;
-    u_char cek[64], iv[16], ek[600], tag[32], kiv[12], ktag[16];
+    u_char cek[64], iv[32], ek[600], tag[32], kiv[16], ktag[16];
     u_char *ct, *mac_in;
     size_t cek_len, ek_len = 0, tag_len, half = 0;
+    size_t kiv_len = test_jwe_gcmkw_iv_len ? test_jwe_gcmkw_iv_len : 12;
+    size_t ktag_len = test_jwe_gcmkw_tag_len ? test_jwe_gcmkw_tag_len : 16;
+    size_t iv_len;
     int cbc = 0, l = 0, l2 = 0;
     const EVP_CIPHER *ec = NULL;
     const EVP_MD *md = NULL;
@@ -964,10 +992,15 @@ test_jwe_build(const char *alg, const char *enc, const char *kid,
     tag_len = cbc ? cek_len / 2 : 16;
     half = cek_len / 2;
 
-    if (RAND_bytes(iv, 16) != 1) {
+    iv_len = test_jwe_iv_len ? test_jwe_iv_len : cbc ? 16 : 12;
+
+    if (iv_len > sizeof(iv) || RAND_bytes(iv, (int) sizeof(iv)) != 1) {
         return empty;
     }
-    if (strstr(alg, "GCMKW") != NULL && RAND_bytes(kiv, 12) != 1) {
+    if (strstr(alg, "GCMKW") != NULL
+        && (kiv_len > sizeof(kiv) || ktag_len > sizeof(ktag)
+            || RAND_bytes(kiv, (int) kiv_len) != 1))
+    {
         return empty;
     }
 
@@ -977,7 +1010,10 @@ test_jwe_build(const char *alg, const char *enc, const char *kid,
         }
         memcpy(cek, kek, cek_len);
     } else {
-        if (RAND_bytes(cek, (int) cek_len) != 1) {
+        /* the override may exceed cek_len; wrap only initialized bytes */
+        if (RAND_bytes(cek, (int) (test_jwe_oaep_cek_len > cek_len
+                                   ? test_jwe_oaep_cek_len : cek_len)) != 1)
+        {
             return empty;
         }
         if (strncmp(alg, "RSA-OAEP", 8) == 0) {
@@ -992,7 +1028,10 @@ test_jwe_build(const char *alg, const char *enc, const char *kid,
                                                      RSA_PKCS1_OAEP_PADDING) > 0
                      && EVP_PKEY_CTX_set_rsa_oaep_md(pc, om) > 0
                      && EVP_PKEY_CTX_set_rsa_mgf1_md(pc, om) > 0
-                     && EVP_PKEY_encrypt(pc, ek, &outl, cek, cek_len) > 0;
+                     && EVP_PKEY_encrypt(pc, ek, &outl, cek,
+                                         test_jwe_oaep_cek_len
+                                         ? test_jwe_oaep_cek_len
+                                         : cek_len) > 0;
             EVP_PKEY_CTX_free(pc);
             if (!ok) {
                 return empty;
@@ -1001,14 +1040,14 @@ test_jwe_build(const char *alg, const char *enc, const char *kid,
         } else if (strstr(alg, "GCMKW") != NULL) {
             const EVP_CIPHER *kc = kek_len == 16 ? EVP_aes_128_gcm()
                 : kek_len == 24 ? EVP_aes_192_gcm() : EVP_aes_256_gcm();
-            if (!jwe_t_gcm_encrypt(kc, kek, kiv, NULL, 0, cek, cek_len, ek,
-                                   ktag))
+            if (!jwe_t_gcm_encrypt(kc, kek, kiv, kiv_len, NULL, 0, cek,
+                                   cek_len, ek, ktag, ktag_len))
             {
                 return empty;
             }
             ek_len = cek_len;
-            kiv_b64 = test_b64url(kiv, 12, pool);
-            ktag_b64 = test_b64url(ktag, 16, pool);
+            kiv_b64 = test_b64url(kiv, kiv_len, pool);
+            ktag_b64 = test_b64url(ktag, ktag_len, pool);
             if (kiv_b64.data == NULL || ktag_b64.data == NULL) {
                 return empty;
             }
@@ -1055,14 +1094,14 @@ test_jwe_build(const char *alg, const char *enc, const char *kid,
     }
 
     if (!cbc) {
-        if (!jwe_t_gcm_encrypt(ec, cek, iv, hdr_b64.data, hdr_b64.len, pt,
-                               pt_len, ct, tag))
+        if (!jwe_t_gcm_encrypt(ec, cek, iv, iv_len, hdr_b64.data, hdr_b64.len,
+                               pt, pt_len, ct, tag, 16))
         {
             return empty;
         }
         l = (int) pt_len;
         l2 = 0;
-        iv_b64 = test_b64url(iv, 12, pool);
+        iv_b64 = test_b64url(iv, iv_len, pool);
     } else {
         EVP_CIPHER_CTX *cx = EVP_CIPHER_CTX_new();
         u_char macbuf[EVP_MAX_MD_SIZE];
@@ -1081,14 +1120,14 @@ test_jwe_build(const char *alg, const char *enc, const char *kid,
             return empty;
         }
         EVP_CIPHER_CTX_free(cx);
-        n = hdr_b64.len + 16 + (size_t) (l + l2) + 8;
+        n = hdr_b64.len + iv_len + (size_t) (l + l2) + 8;
         mac_in = ngx_pnalloc(pool, n);
         if (mac_in == NULL) {
             return empty;
         }
         memcpy(mac_in, hdr_b64.data, hdr_b64.len);
-        memcpy(mac_in + hdr_b64.len, iv, 16);
-        memcpy(mac_in + hdr_b64.len + 16, ct, (size_t) (l + l2));
+        memcpy(mac_in + hdr_b64.len, iv, iv_len);
+        memcpy(mac_in + hdr_b64.len + iv_len, ct, (size_t) (l + l2));
         for (i = 0; i < 8; i++) {
             mac_in[n - 1 - i] = (u_char) (al >> (i * 8));
         }
@@ -1098,7 +1137,7 @@ test_jwe_build(const char *alg, const char *enc, const char *kid,
             return empty;
         }
         memcpy(tag, macbuf, tag_len);
-        iv_b64 = test_b64url(iv, 16, pool);
+        iv_b64 = test_b64url(iv, iv_len, pool);
     }
 
     ek_b64 = test_b64url(ek, ek_len, pool);
