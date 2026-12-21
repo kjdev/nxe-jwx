@@ -694,11 +694,14 @@ jwe_key_alg_matches(const ngx_str_t *pin, const char *name)
  * For "dir" the JWK has no key-management algorithm to pin, so RFC 7520
  * 5.6 style keys pin the content-encryption algorithm ("enc") instead.
  *
+ * `rsa_trials` is shared by every key tried in one call and ends up above
+ * NXE_JWX_MAX_JWE_RSA_TRIALS once an eligible key has been skipped.
+ *
  * NGX_OK: decrypted; NGX_DECLINED: this key did not work; NGX_ERROR: OOM.
  */
 static ngx_int_t
 jwe_try_key(const jwe_token_t *jt, const struct nxe_jwx_key_s *key,
-    ngx_pool_t *pool, ngx_str_t *out)
+    ngx_uint_t *rsa_trials, ngx_pool_t *pool, ngx_str_t *out)
 {
     u_char cek[NXE_JWX_JWE_MAX_CEK];
     ngx_int_t rc;
@@ -709,6 +712,18 @@ jwe_try_key(const jwe_token_t *jt, const struct nxe_jwx_key_s *key,
              && jwe_key_alg_matches(&key->alg, jt->enc->name)))
     {
         return NGX_DECLINED;
+    }
+
+    /* only keys that would reach the private-key operation use the budget */
+    if (jt->alg->type == JWE_ALG_OAEP
+        && key->kty == NXE_JWX_KTY_RSA && key->pkey != NULL
+        && jt->ek.len == (size_t) EVP_PKEY_size(key->pkey))
+    {
+        if (*rsa_trials >= NXE_JWX_MAX_JWE_RSA_TRIALS) {
+            *rsa_trials = NXE_JWX_MAX_JWE_RSA_TRIALS + 1;
+            return NGX_DECLINED;
+        }
+        (*rsa_trials)++;
     }
 
     rc = jwe_get_cek(jt, key, cek);
@@ -729,7 +744,7 @@ nxe_jwx_jwe_decrypt(const ngx_str_t *token, const nxe_jwx_jwks_t *keys,
 {
     ngx_log_t *log = nxe_jwx_log(pool);
     jwe_token_t jt;
-    ngx_uint_t i, n;
+    ngx_uint_t i, n, rsa_trials = 0;
     ngx_flag_t kid_matched = 0, has_kid;
     ngx_int_t rc;
     ngx_str_t in;
@@ -764,7 +779,7 @@ nxe_jwx_jwe_decrypt(const ngx_str_t *token, const nxe_jwx_jwks_t *keys,
                 continue;
             }
             kid_matched = 1;
-            rc = jwe_try_key(&jt, k, pool, plaintext);
+            rc = jwe_try_key(&jt, k, &rsa_trials, pool, plaintext);
             if (rc != NGX_DECLINED) {
                 return rc;
             }
@@ -778,11 +793,18 @@ nxe_jwx_jwe_decrypt(const ngx_str_t *token, const nxe_jwx_jwks_t *keys,
             if (k == NULL || (has_kid && k->kid.len > 0)) {
                 continue;
             }
-            rc = jwe_try_key(&jt, k, pool, plaintext);
+            rc = jwe_try_key(&jt, k, &rsa_trials, pool, plaintext);
             if (rc != NGX_DECLINED) {
                 return rc;
             }
         }
+    }
+
+    if (rsa_trials > NXE_JWX_MAX_JWE_RSA_TRIALS) {
+        ngx_log_error(NGX_LOG_INFO, log, 0,
+                      "nxe_jwx: jwe: RSA trial limit %ui reached, "
+                      "remaining keys skipped",
+                      (ngx_uint_t) NXE_JWX_MAX_JWE_RSA_TRIALS);
     }
 
     ngx_log_error(NGX_LOG_DEBUG, log, 0,

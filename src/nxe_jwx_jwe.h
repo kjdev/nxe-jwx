@@ -34,6 +34,13 @@
  * exception is "dir": there a JWK "alg" equal to the token's content
  * encryption algorithm ("enc", e.g. A128GCM) is accepted as well.
  *
+ * For RSA-OAEP*, at most NXE_JWX_MAX_JWE_RSA_TRIALS private-key operations
+ * are run per call, in keyset order; keys whose "alg" or modulus size do
+ * not fit the token are skipped without counting.  A keyset holding more
+ * eligible keys than that needs distinct kids, sent by the token, for the
+ * later ones to be reachable.  Skipping an eligible key because of the
+ * limit is logged at NGX_LOG_INFO when no key decrypts the token.
+ *
  * On success *plaintext points at a pool-allocated buffer.
  *
  * Return value:

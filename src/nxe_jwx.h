@@ -45,6 +45,7 @@
 #define NXE_JWX_MAX_JWKS_KEYS       64
 #define NXE_JWX_MIN_RSA_BITS        2048
 #define NXE_JWX_MAX_RSA_BITS        16384       /* upper bound to bound DoS */
+#define NXE_JWX_MAX_JWE_RSA_TRIALS  4           /* private-key ops per call */
 
 
 /* === Opaque types === */
