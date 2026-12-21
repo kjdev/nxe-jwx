@@ -167,6 +167,11 @@ verifier:
   `nxe_jwx_jws_verify`, and a JWK that declares `alg` is pinned to it.
   For `dir`, a JWK `alg` equal to the token's `enc` (e.g. `A128GCM`)
   is also accepted.
+- For `RSA-OAEP*`, at most `NXE_JWX_MAX_JWE_RSA_TRIALS` (4) private-key
+  operations are run per decryption call, in keyset order.
+  Keys whose `alg` or modulus size do not fit the token do not count.
+  A keyset with more eligible keys than that needs distinct `kid`s, sent
+  by the token, for the later ones to be reachable.
 - CBC-HS tokens are authenticated (HMAC, constant-time compare) before
   any decryption.
   The unwrapped CEK length must match `enc`.
