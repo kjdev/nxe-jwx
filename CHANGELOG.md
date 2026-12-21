@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     errors and RSA-OAEP context setup failures return `NGX_ERROR`,
     except that an allocation failure while
     parsing the JWE header JSON is also reported as `NGX_DECLINED`
+  - `RSA-OAEP*` runs at most `NXE_JWX_MAX_JWE_RSA_TRIALS` (4) private-key
+    operations per call, in keyset order, to bound the cost of a token
+    without a matching `kid`; keys whose `alg` or modulus size do not fit
+    the token do not count
 
 - Add `nxe_jwx_jwe_decode()` to decrypt a JWE into a decoded token
   - Exposes the JWE header and the decrypted claims through the
