@@ -4588,6 +4588,99 @@ TEST(jwe_rsa_structure_anomalies_rejected){
 }
 
 
+/*
+ * Decrypts an RSA-OAEP token made for `good` against a keyset of
+ * `nbefore` copies of `before` followed by `good`.  Returns -99 when the
+ * fixture cannot be built.
+ */
+static ngx_int_t
+jwe_trial_limit_case(EVP_PKEY *good, EVP_PKEY *before, size_t nbefore,
+    const char *before_kid, const char *before_alg, const char *good_kid,
+    const char *token_kid, ngx_pool_t *pool)
+{
+    static const u_char pt[] = "x";
+    ngx_str_t jwks[NXE_JWX_MAX_JWKS_KEYS], jwk, doc, tok, out;
+    nxe_jwx_jwks_t *ks;
+    ngx_int_t rc;
+    size_t i;
+
+    jwk = test_jwk_rsa_private(before, before_kid, "enc", 1, pool);
+    if (before_alg != NULL) {
+        /* the builder has no "alg" argument: splice it into the object */
+        ngx_str_t pinned;
+
+        pinned.data = ngx_pnalloc(pool, jwk.len + 64);
+        if (pinned.data == NULL) {
+            return -99;
+        }
+        pinned.len = (size_t) sprintf((char *) pinned.data,
+                                      "{\"alg\":\"%s\",%.*s", before_alg,
+                                      (int) jwk.len - 1, jwk.data + 1);
+        jwk = pinned;
+    }
+    for (i = 0; i < nbefore; i++) {
+        jwks[i] = jwk;
+    }
+    jwks[nbefore] = test_jwk_rsa_private(good, good_kid, "enc", 1, pool);
+    doc = test_jwks_build(jwks, nbefore + 1, pool);
+    ks = nxe_jwx_jwks_parse_enc(&doc, pool);
+    tok = test_jwe_build("RSA-OAEP", "A128GCM", token_kid, NULL, 0, good, pt,
+                         1, pool);
+    if (ks == NULL || tok.len == 0
+        || nxe_jwx_jwks_count(ks) != nbefore + 1)
+    {
+        return -99;
+    }
+    rc = nxe_jwx_jwe_decrypt(&tok, ks, pool, &out);
+    nxe_jwx_jwks_free(ks);
+    return rc;
+}
+
+
+TEST(jwe_rsa_trial_limit){
+    const size_t max = NXE_JWX_MAX_JWE_RSA_TRIALS;
+    EVP_PKEY *good = test_gen_rsa(2048);
+    EVP_PKEY *wrong = test_gen_rsa(2048);
+    EVP_PKEY *wide = test_gen_rsa(3072);
+
+    ASSERT(good != NULL && wrong != NULL && wide != NULL);
+
+    /* no kid: the last key within the limit is tried, the next is not */
+    ASSERT_EQ_INT(jwe_trial_limit_case(good, wrong, max - 1, NULL, NULL,
+                                       NULL, NULL, pool), NGX_OK);
+    ASSERT_EQ_INT(jwe_trial_limit_case(good, wrong, max, NULL, NULL,
+                                       NULL, NULL, pool), NGX_DECLINED);
+
+    /* matching kid */
+    ASSERT_EQ_INT(jwe_trial_limit_case(good, wrong, max - 1, "k", NULL,
+                                       "k", "k", pool), NGX_OK);
+    ASSERT_EQ_INT(jwe_trial_limit_case(good, wrong, max, "k", NULL,
+                                       "k", "k", pool), NGX_DECLINED);
+
+    /* a key beyond the limit is still reachable through a distinct kid */
+    ASSERT_EQ_INT(jwe_trial_limit_case(good, wrong, max + 1, "a", NULL,
+                                       "k", "k", pool), NGX_OK);
+
+    /* unknown kid falling back to kid-less keys */
+    ASSERT_EQ_INT(jwe_trial_limit_case(good, wrong, max - 1, NULL, NULL,
+                                       NULL, "unknown", pool), NGX_OK);
+    ASSERT_EQ_INT(jwe_trial_limit_case(good, wrong, max, NULL, NULL,
+                                       NULL, "unknown", pool), NGX_DECLINED);
+
+    /* keys rejected before the private-key operation do not count */
+    ASSERT_EQ_INT(jwe_trial_limit_case(good, wrong, max + 1, NULL,
+                                       "RSA-OAEP-256", NULL, NULL, pool),
+                  NGX_OK);
+    ASSERT_EQ_INT(jwe_trial_limit_case(good, wide, max + 1, NULL, NULL,
+                                       NULL, NULL, pool), NGX_OK);
+
+    EVP_PKEY_free(good);
+    EVP_PKEY_free(wrong);
+    EVP_PKEY_free(wide);
+    return 0;
+}
+
+
 #if (NXE_JWX_HAVE_HMAC)
 
 /* RFC 7516 A.3: AES Key Wrap + A128CBC-HS256 */
@@ -6082,6 +6175,7 @@ main(void)
 #endif
     RUN(jwe_rfc7516_a1_vector);
     RUN(jwe_rsa_structure_anomalies_rejected);
+    RUN(jwe_rsa_trial_limit);
 #if (NXE_JWX_HAVE_HMAC)
     RUN(jwe_rfc7516_a3_vector);
     RUN(jwe_oct_structure_anomalies_rejected);
