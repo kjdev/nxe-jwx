@@ -3228,7 +3228,7 @@ TEST(jwks_enc_ec_skipped_rsa_kept){
 TEST(jwks_enc_oct_kept){
     static const u_char secret[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
                                        13, 14, 15, 16 };
-    ngx_str_t jwk = test_jwk_oct(secret, 16, "s1", NULL, pool);
+    ngx_str_t jwk = test_jwk_oct(secret, 16, "s1", "A128KW", pool);
     ngx_str_t doc = enc_doc(&jwk, 1);
     nxe_jwx_jwks_t *ks = nxe_jwx_jwks_parse_enc(&doc, pool);
 
@@ -3308,6 +3308,71 @@ static const u_char jwe_secret[64] = {
 };
 
 
+/* one 128-bit key per oct key management mode */
+static nxe_jwx_jwks_t *
+jwe_oct_keyset_all(ngx_pool_t *pool)
+{
+    static const char *algs[] = { "dir", "A128KW", "A128GCMKW" };
+    ngx_str_t jwks[3], doc;
+    ngx_uint_t i;
+
+    for (i = 0; i < 3; i++) {
+        jwks[i] = test_jwk_oct(jwe_secret, 16, NULL, algs[i], pool);
+    }
+    doc = test_jwks_build(jwks, 3, pool);
+
+    return nxe_jwx_jwks_parse_enc(&doc, pool);
+}
+
+
+TEST(jwks_enc_oct_without_alg_skipped){
+    ngx_str_t jwks[2], doc;
+    nxe_jwx_jwks_t *ks;
+
+    jwks[0] = test_jwk_oct(jwe_secret, 16, "no-alg", NULL, pool);
+    doc = test_jwks_build(jwks, 1, pool);
+    ASSERT(nxe_jwx_jwks_parse_enc(&doc, pool) == NULL);
+
+    jwks[1] = test_jwk_oct(jwe_secret, 16, "pinned", "dir", pool);
+    doc = test_jwks_build(jwks, 2, pool);
+    ks = nxe_jwx_jwks_parse_enc(&doc, pool);
+    ASSERT(ks != NULL);
+    ASSERT_EQ_INT(nxe_jwx_jwks_count(ks), 1);
+    nxe_jwx_jwks_free(ks);
+    return 0;
+}
+
+
+TEST(jwe_rejects_verification_keyset){
+    static const u_char pt[] = "x";
+    ngx_str_t jwk, doc, tok, out;
+    nxe_jwx_jwks_t *encks, *sigks;
+    nxe_jwx_token_t *decoded;
+
+    tok = test_jwe_build("dir", "A128GCM", NULL, jwe_secret, 16, NULL,
+                         pt, 1, pool);
+    ASSERT(tok.len > 0);
+    jwk = test_jwk_oct(jwe_secret, 16, NULL, "dir", pool);
+    doc = test_jwks_build(&jwk, 1, pool);
+    encks = nxe_jwx_jwks_parse_enc(&doc, pool);
+    sigks = nxe_jwx_jwks_parse(&doc, pool);
+    ASSERT(encks != NULL);
+    ASSERT(sigks != NULL);
+
+    ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, encks, pool, &out), NGX_OK);
+    ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, sigks, pool, &out), NGX_DECLINED);
+    ASSERT(out.data == NULL && out.len == 0);
+    /* non-NULL sentinel: the call itself must clear the token output */
+    decoded = (nxe_jwx_token_t *) &out;
+    ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, sigks, pool, &decoded, NULL),
+                  NGX_DECLINED);
+    ASSERT(decoded == NULL);
+    nxe_jwx_jwks_free(encks);
+    nxe_jwx_jwks_free(sigks);
+    return 0;
+}
+
+
 TEST(jwe_oct_matrix_roundtrip){
     static const char *wrap[] = { "A128KW", "A192KW", "A256KW",
                                   "A128GCMKW", "A192GCMKW", "A256GCMKW" };
@@ -3323,7 +3388,7 @@ TEST(jwe_oct_matrix_roundtrip){
         tok = test_jwe_build("dir", jwe_encs_t[e], NULL, jwe_secret,
                              jwe_cek_t[e], NULL, pt, sizeof(pt) - 1, pool);
         ASSERT(tok.len > 0);
-        ks = jwe_oct_keyset(pool, jwe_secret, jwe_cek_t[e], NULL, NULL);
+        ks = jwe_oct_keyset(pool, jwe_secret, jwe_cek_t[e], NULL, "dir");
         ASSERT(ks != NULL);
         ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, &out), NGX_OK);
         ASSERT(out.len == sizeof(pt) - 1
@@ -3970,7 +4035,7 @@ TEST(jwe_tamper_rejected){
         tok = test_jwe_build("A128KW", jwe_encs_t[e], NULL, jwe_secret, 16,
                              NULL, pt, sizeof(pt) - 1, pool);
         ASSERT(tok.len > 0);
-        ks = jwe_oct_keyset(pool, jwe_secret, 16, NULL, NULL);
+        ks = jwe_oct_keyset(pool, jwe_secret, 16, NULL, "A128KW");
         ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, &out), NGX_OK);
 
         for (seg = 0; seg < 5; seg++) {
@@ -4014,13 +4079,13 @@ TEST(jwe_wrong_key_rejected){
     tok = test_jwe_build("A128KW", "A128GCM", NULL, jwe_secret, 16, NULL,
                          pt, 1, pool);
     ASSERT(tok.len > 0);
-    ks = jwe_oct_keyset(pool, other, 16, NULL, NULL);
+    ks = jwe_oct_keyset(pool, other, 16, NULL, "A128KW");
     ASSERT(ks != NULL);
     ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, &out), NGX_DECLINED);
     nxe_jwx_jwks_free(ks);
 
     /* control: the right key decrypts the same token */
-    ks = jwe_oct_keyset(pool, jwe_secret, 16, NULL, NULL);
+    ks = jwe_oct_keyset(pool, jwe_secret, 16, NULL, "A128KW");
     ASSERT(ks != NULL);
     ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, &out), NGX_OK);
     nxe_jwx_jwks_free(ks);
@@ -4029,7 +4094,7 @@ TEST(jwe_wrong_key_rejected){
     tok = test_jwe_build("dir", "A128GCM", NULL, jwe_secret, 16, NULL,
                          pt, 1, pool);
     ASSERT(tok.len > 0);
-    ks = jwe_oct_keyset(pool, jwe_secret, 32, NULL, NULL);
+    ks = jwe_oct_keyset(pool, jwe_secret, 32, NULL, "dir");
     ASSERT(ks != NULL);
     ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, &out), NGX_DECLINED);
     nxe_jwx_jwks_free(ks);
@@ -4046,17 +4111,17 @@ TEST(jwe_kid_policy){
                          pt, 1, pool);
     ASSERT(tok.len > 0);
     /* keyset has only kid b: not eligible */
-    ks = jwe_oct_keyset(pool, jwe_secret, 16, "b", NULL);
+    ks = jwe_oct_keyset(pool, jwe_secret, 16, "b", "A128KW");
     ASSERT(ks != NULL);
     ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, &out), NGX_DECLINED);
     nxe_jwx_jwks_free(ks);
     /* kid-less key is eligible */
-    ks = jwe_oct_keyset(pool, jwe_secret, 16, NULL, NULL);
+    ks = jwe_oct_keyset(pool, jwe_secret, 16, NULL, "A128KW");
     ASSERT(ks != NULL);
     ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, &out), NGX_OK);
     nxe_jwx_jwks_free(ks);
     /* matching kid */
-    ks = jwe_oct_keyset(pool, jwe_secret, 16, "a", NULL);
+    ks = jwe_oct_keyset(pool, jwe_secret, 16, "a", "A128KW");
     ASSERT(ks != NULL);
     ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, &out), NGX_OK);
     nxe_jwx_jwks_free(ks);
@@ -4076,7 +4141,7 @@ TEST(jwe_dir_unsupported_header_members_rejected){
         ",\"exp\":1,\"crit\":[\"exp\"]",
     };
     ngx_str_t out, tok;
-    nxe_jwx_jwks_t *ks = jwe_oct_keyset(pool, jwe_secret, 16, NULL, NULL);
+    nxe_jwx_jwks_t *ks = jwe_oct_keyset(pool, jwe_secret, 16, NULL, "dir");
     ngx_uint_t i;
 
     ASSERT(ks != NULL);
@@ -4152,7 +4217,7 @@ TEST(jwe_dir_alg_pin){
 
 TEST(jwe_unsupported_rejected){
     ngx_str_t out, tok;
-    nxe_jwx_jwks_t *ks = jwe_oct_keyset(pool, jwe_secret, 16, NULL, NULL);
+    nxe_jwx_jwks_t *ks = jwe_oct_keyset(pool, jwe_secret, 16, NULL, "dir");
     static const char *hdrs[] = {
         "{\"alg\":\"RSA1_5\",\"enc\":\"A128GCM\"}",
         "{\"alg\":\"ECDH-ES\",\"enc\":\"A128GCM\"}",
@@ -4191,7 +4256,7 @@ TEST(jwe_unsupported_rejected){
 
 TEST(jwe_malformed_rejected){
     ngx_str_t out, tok;
-    nxe_jwx_jwks_t *ks = jwe_oct_keyset(pool, jwe_secret, 16, NULL, NULL);
+    nxe_jwx_jwks_t *ks = jwe_oct_keyset(pool, jwe_secret, 16, NULL, "dir");
     EVP_PKEY *pkey = test_gen_rsa(2048);
     nxe_jwx_jwks_t *rks;
 
@@ -4225,7 +4290,7 @@ TEST(jwe_decode_claims){
 
     tok = test_jwe_build("dir", "A128GCM", "k1", jwe_secret, 16, NULL,
                          pt, sizeof(pt) - 1, pool);
-    ks = jwe_oct_keyset(pool, jwe_secret, 16, "k1", NULL);
+    ks = jwe_oct_keyset(pool, jwe_secret, 16, "k1", "dir");
     ASSERT(ks != NULL);
 
     ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, pool, &jwt, &plain), NGX_OK);
@@ -4268,7 +4333,7 @@ TEST(jwe_decode_rejects_nested_jwt_cty){
     nxe_jwx_token_t *jwt, *ok_jwt;
     size_t i;
 
-    ks = jwe_oct_keyset(pool, jwe_secret, 16, "k1", NULL);
+    ks = jwe_oct_keyset(pool, jwe_secret, 16, "k1", "dir");
     ASSERT(ks != NULL);
 
     /* a successful decode yields a known non-NULL pointer for sentinels */
@@ -4691,7 +4756,9 @@ TEST(jwe_rfc7516_a3_vector){
         "AxY8DCtDaGlsbGljb3RoZQ."
         "KDlTtXchhZTGufMYmOYGS4HffxPSUrfmqCHXaI9wOGY."
         "U0m_YmjN04DJvceFICbCVQ";
+    /* "alg" is added: the RFC JWK omits it, decryption keys require it */
     ngx_str_t doc = ngx_string("{\"keys\":[{\"kty\":\"oct\","
+                               "\"alg\":\"A128KW\","
                                "\"k\":\"GawgguFyGrWKav7AX4VKUg\"}]}");
     ngx_str_t tok = { sizeof(token) - 1, (u_char *) token };
     ngx_str_t out, bad;
@@ -4717,7 +4784,7 @@ TEST(jwe_rfc7516_a3_vector){
 
 TEST(jwe_oct_structure_anomalies_rejected){
     static const u_char pt[] = "payload";
-    nxe_jwx_jwks_t *ks16 = jwe_oct_keyset(pool, jwe_secret, 16, NULL, NULL);
+    nxe_jwx_jwks_t *ks16 = jwe_oct_keyset_all(pool);
     ngx_str_t tok, out;
     size_t i;
     const char *gcmkw_hdr[] = {
@@ -4806,8 +4873,8 @@ TEST(jwe_same_kid_multiple_keys){
     static const u_char other[16] = { 0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5,
                                       0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5,
                                       0xa5, 0xa5, 0xa5, 0xa5 };
-    ngx_str_t good = test_jwk_oct(jwe_secret, 16, "k1", NULL, pool);
-    ngx_str_t wrong = test_jwk_oct(other, 16, "k1", NULL, pool);
+    ngx_str_t good = test_jwk_oct(jwe_secret, 16, "k1", "A128KW", pool);
+    ngx_str_t wrong = test_jwk_oct(other, 16, "k1", "A128KW", pool);
     ngx_str_t pair[2], doc, tok, out;
     nxe_jwx_jwks_t *ks;
 
@@ -5290,13 +5357,15 @@ TEST(verify_raw_null_args){
 
 /* === nxe_jwx_jwks_verify_raw_by_kid (detached signatures, by "kid") === */
 
-TEST(verify_raw_rejects_decryption_keyset){
+TEST(verifiers_reject_decryption_keyset){
     EVP_PKEY *pkey = test_gen_rsa(2048);
     ngx_str_t jwk, doc, sig_s;
     ngx_str_t kid = ngx_string("k1");
     ngx_str_t alg = ngx_string("RS256");
     ngx_str_t msg = ngx_string("detached message");
     nxe_jwx_jwks_t *sigks, *encks;
+    ngx_str_t tp, input, jwt;
+    nxe_jwx_token_t *token;
     u_char *sig;
     size_t sig_len;
 
@@ -5321,6 +5390,23 @@ TEST(verify_raw_rejects_decryption_keyset){
     ASSERT_EQ_INT(nxe_jwx_jwks_verify_raw_by_kid(encks, &kid, &alg, &msg,
                                                  &sig_s, pool),
                   NGX_DECLINED);
+    ASSERT_EQ_INT(nxe_jwx_jwks_thumbprint(sigks, 0, &tp), NGX_OK);
+    ASSERT_EQ_INT(nxe_jwx_jwks_verify_raw(sigks, &tp, &alg, &msg, &sig_s,
+                                          pool), NGX_OK);
+    ASSERT_EQ_INT(nxe_jwx_jwks_verify_raw(encks, &tp, &alg, &msg, &sig_s,
+                                          pool), NGX_DECLINED);
+
+    input = test_signing_input("{\"alg\":\"RS256\",\"kid\":\"k1\"}",
+                               "{}", pool);
+    ASSERT_EQ_INT(test_sign(pkey, "SHA256", 0, 0, input.data, input.len,
+                            &sig, &sig_len, pool), NGX_OK);
+    jwt = test_jwt_build("{\"alg\":\"RS256\",\"kid\":\"k1\"}", "{}",
+                         sig, sig_len, pool);
+    token = nxe_jwx_decode(&jwt, pool);
+    ASSERT(token != NULL);
+    ASSERT_EQ_INT(nxe_jwx_jws_verify(token, sigks, pool), NGX_OK);
+    ASSERT_EQ_INT(nxe_jwx_jws_verify(token, encks, pool), NGX_DECLINED);
+
     nxe_jwx_jwks_free(sigks);
     nxe_jwx_jwks_free(encks);
     EVP_PKEY_free(pkey);
@@ -6135,6 +6221,8 @@ main(void)
 #endif
 #if (NXE_JWX_HAVE_HMAC)
     RUN(jwe_oct_matrix_roundtrip);
+    RUN(jwks_enc_oct_without_alg_skipped);
+    RUN(jwe_rejects_verification_keyset);
 #endif
     RUN(jwe_rsa_oaep_roundtrip);
     RUN(jwe_rsa_oaep_short_encrypted_key_rejected);
@@ -6203,7 +6291,7 @@ main(void)
 
     /* verify_raw_by_kid (detached signatures, selected by raw "kid") */
     RUN(verify_raw_by_kid_ok);
-    RUN(verify_raw_rejects_decryption_keyset);
+    RUN(verifiers_reject_decryption_keyset);
     RUN(verify_raw_by_kid_tampered);
     RUN(verify_raw_by_kid_unknown_kid);
     RUN(verify_raw_by_kid_thumbprint_is_not_a_kid);
