@@ -2274,7 +2274,9 @@ TEST(jws_signature_tampered){
                          sig, sig_len, pool);
     t = nxe_jwx_decode(&jwt, pool);
     ASSERT(t != NULL);
+    ERR_clear_error();
     ASSERT_EQ_INT(nxe_jwx_jws_verify(t, jwks, pool), NGX_DECLINED);
+    ASSERT(ERR_peek_error() == 0);
 
     EVP_PKEY_free(pkey);
     return 0;
@@ -5121,8 +5123,10 @@ TEST(verify_raw_eddsa_tampered){
     sig_s.data = sig;
     sig_s.len = sig_len;
 
+    ERR_clear_error();
     ASSERT_EQ_INT(nxe_jwx_jwks_verify_raw(jwks, &keyid, NULL, &msg, &sig_s,
                                           pool), NGX_DECLINED);
+    ASSERT(ERR_peek_error() == 0);
 
     EVP_PKEY_free(pkey);
     return 0;
