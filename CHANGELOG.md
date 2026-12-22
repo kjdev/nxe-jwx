@@ -69,6 +69,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     Previously the decoder stopped at the first `=` and loaded the key,
     so a JWKS with padded members that used to work is now rejected
 
+### Fixed
+
+- Do not leave OpenSSL error queue entries behind when a public-key
+  signature check fails
+  - They could surface later as unrelated errors, such as nginx's
+    "ignoring stale global SSL error" during a TLS handshake
+
+- Cleanse the base64url copies of an oct key on every failure path of
+  JWK thumbprint computation
+
 ## [0.5.0] - 2026-12-10
 
 ### Removed
