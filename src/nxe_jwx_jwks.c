@@ -1363,6 +1363,20 @@ nxe_jwx_parse_one_key(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
                       "nxe_jwx: JWK has an invalid \"alg\"; skipped");
         return NGX_DECLINED;
     }
+#if (NXE_JWX_HAVE_HMAC)
+    /*
+     * An unpinned secret would serve dir, AES key wrap and AES-GCM key
+     * wrap alike.
+     */
+    if (mode == NXE_JWX_PARSE_ENC && k->alg.len == 0
+        && kty.len == 3 && ngx_strncmp(kty.data, "oct", 3) == 0)
+    {
+        ngx_log_error(NGX_LOG_WARN, log, 0,
+                      "nxe_jwx: oct JWK for decryption has no \"alg\"; "
+                      "skipped");
+        return NGX_DECLINED;
+    }
+#endif
     (void) nxe_jwx_string_field(jwk, "crv", &k->crv);
 
     /*

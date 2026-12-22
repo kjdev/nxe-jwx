@@ -759,6 +759,12 @@ nxe_jwx_jwe_decrypt(const ngx_str_t *token, const nxe_jwx_jwks_t *keys,
     plaintext->data = NULL;
     plaintext->len = 0;
 
+    if (!nxe_jwx_jwks_for_enc(keys)) {
+        ngx_log_error(NGX_LOG_DEBUG, log, 0,
+                      "nxe_jwx: jwe: not a decryption keyset");
+        return NGX_DECLINED;
+    }
+
     ngx_memzero(&jt, sizeof(jt));
     rc = jwe_parse(&in, pool, &jt);
     if (rc != NGX_OK) {

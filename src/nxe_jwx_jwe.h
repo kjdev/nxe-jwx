@@ -27,6 +27,9 @@
  * Everything else (RSA1_5, ECDH-ES*, PBES2-*, "zip", any "crit") is
  * rejected.
  *
+ * "keys" must come from nxe_jwx_jwks_parse_enc(); any other keyset is
+ * NGX_DECLINED.
+ *
  * Key selection follows the same kid-strict policy as
  * nxe_jwx_jws_verify(): a token kid pins the keys that carry it; an
  * unknown kid falls back to kid-less keys; no kid tries every

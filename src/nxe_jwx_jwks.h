@@ -46,8 +46,7 @@ nxe_jwx_jwks_t *nxe_jwx_jwks_parse(const ngx_str_t *jwks_json,
  * Parse a JWKS document into a keyset for JWE decryption.
  *
  * The document format and DoS limits match nxe_jwx_jwks_parse, but the
- * selection differs from the verification keyset (an oct key without
- * "use" is kept by both):
+ * selection differs from the verification keyset:
  *   - RSA keys are kept only when they carry the private exponent "d"
  *     (the CRT parameters p, q, dp, dq, qi are optional, all-or-none).
  *     Public-only RSA keys cannot decrypt and are skipped, and so is a
@@ -56,7 +55,11 @@ nxe_jwx_jwks_t *nxe_jwx_jwks_parse(const ngx_str_t *jwks_json,
  *     check is exact only when p and q are present; without them it
  *     probes fixed and random bases, so a mismatch the probes detect is
  *     rejected but passing them does not prove that "d" is consistent.
- *   - oct keys (kty=oct) are kept [only if NXE_JWX_HAVE_HMAC].
+ *   - oct keys (kty=oct) are kept [only if NXE_JWX_HAVE_HMAC] and only
+ *     when they carry "alg".  It pins the key management algorithm; with
+ *     alg "dir" any "enc" of matching key length is accepted, while an
+ *     "alg" naming the "enc" (e.g. "A256GCM") limits the key to "dir" with
+ *     that "enc".
  *   - EC and OKP keys are skipped: no supported JWE key management
  *     algorithm uses them.
  *   - Keys with use="sig" are skipped; use="enc" and an absent "use"
@@ -67,14 +70,17 @@ nxe_jwx_jwks_t *nxe_jwx_jwks_parse(const ngx_str_t *jwks_json,
  * parser decodes rejects the whole document.  Fields of entries skipped
  * before decoding (e.g. a public-only RSA key) are not validated.
  *
- * Private members (d and the CRT values) are copied out of the parsed
- * JSON tree by the key import, but the tree itself is released by
- * nxe_json_free(), which does not cleanse the strings it owns.  Copies
- * of those members therefore remain in freed process memory.
+ * Secret members (the RSA private exponent "d" and CRT values, and the
+ * oct "k") are copied out of the parsed JSON tree by the key import, but
+ * the tree itself is released by nxe_json_free(), which does not cleanse
+ * the strings it owns.  Copies of those members, including those of
+ * skipped entries, therefore remain in freed process memory.
  *
  * Keep the two keysets separate: a keyset returned here holds private
  * key material.  nxe_jwx_jws_verify() and the detached verifiers
  * (nxe_jwx_jwks_verify_raw / _by_kid) return NGX_DECLINED for it.
+ * Likewise nxe_jwx_jwe_decrypt() and nxe_jwx_jwe_decode() accept only a
+ * keyset returned here.
  *
  * Returns NULL if the document fails any hard constraint or yields zero
  * usable keys.  Errors are logged via pool->log.
