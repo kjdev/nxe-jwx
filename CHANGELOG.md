@@ -13,12 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and oct keys
   - Key selection differs from the verification keyset: RSA keys are
     kept only with the private exponent, oct keys only when
-    `NXE_JWX_HAVE_HMAC` is set, and `use="sig"` keys are skipped.
-    An oct key without `use` is kept by both parsers, so the two
-    keysets can share keys
+    `NXE_JWX_HAVE_HMAC` is set, and `use="sig"` keys are skipped
+  - An oct key must carry `alg`; keys without it are skipped
+  - `alg` pins the key management algorithm; with `dir` any `enc` of
+    matching key length is accepted, while an `alg` naming the `enc`
+    (e.g. `A256GCM`) limits the key to `dir` with that `enc`
   - A key whose `alg` is present but empty or not a string is skipped
-  - The private exponent and CRT values stay in the memory of the
-    parsed JSON tree, which `nxe_json_free()` does not cleanse
+  - The private exponent, CRT values and oct `k`, including those of
+    skipped entries, stay in the memory of the parsed JSON tree, which
+    `nxe_json_free()` does not cleanse
   - An RSA key is skipped when the checks detect that its private
     exponent does not match `n` and `e`, or that its `dp`, `dq` and `qi`
     do not match `p`, `q` and `d`, instead of loading and then failing
@@ -26,8 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   - With `p` and `q` the check is exact; without them it probes fixed
     and random bases, so a mismatch the probes detect is rejected but
     passing them does not prove that `d` is consistent
-  - The returned keyset holds private key material and must not be
-    passed to `nxe_jwx_jws_verify()`
+  - The returned keyset holds private key material; `nxe_jwx_jws_verify()`
+    and the detached verifiers reject it, and decryption accepts no other
+    keyset
 
 - Add JWE compact decryption for GCM and CBC-HS with dir, KW, GCMKW and
   RSA-OAEP
