@@ -33,8 +33,9 @@
  *   - Retains the signing input ("header_b64.payload_b64") which
  *     JWS verification feeds to EVP_DigestVerify*.
  *   - Tokens larger than NXE_JWX_MAX_JWT_SIZE are rejected outright.
- *   - All buffers are zeroed via OPENSSL_cleanse before being freed
- *     when the pool is destroyed.
+ *   - When the pool is destroyed, the signature bytes are zeroed via
+ *     OPENSSL_cleanse.  The signing input and the parsed JSON trees
+ *     are not zeroed.
  *
  * The returned token is allocated from `pool` and lives until the
  * pool is destroyed.  Callers do not free it explicitly.

@@ -52,8 +52,9 @@
  *   NGX_DECLINED  malformed token, unsupported algorithm, no usable
  *                 key, or authentication failure.  These are
  *                 indistinguishable to the caller by design
- *                 (oracle-resistant); the reason is logged at
- *                 NGX_LOG_DEBUG.
+ *                 (oracle-resistant).  This library logs the reason
+ *                 at NGX_LOG_DEBUG, but nxe-json logs a header that
+ *                 fails to parse or exceeds its limits at NGX_LOG_ERR.
  *   NGX_ERROR     internal failure while decrypting: allocation failure,
  *                 or a crypto primitive (cipher context, HMAC, random
  *                 CEK fallback) that could not run
@@ -80,7 +81,8 @@ ngx_int_t nxe_jwx_jwe_decrypt(const ngx_str_t *token,
  *
  * Return values are those of nxe_jwx_jwe_decrypt(), and the same caveat
  * applies: the claims are not sender-authenticated.  A plaintext that is
- * not a JSON object yields NGX_DECLINED.  Failing to allocate the
+ * not a JSON object yields NGX_DECLINED, and nxe-json may log its parse
+ * failure at NGX_LOG_ERR.  Failing to allocate the
  * intermediate buffer after decryption wipes the plaintext and yields
  * NGX_ERROR, whereas a failure reported by the token builder (including
  * its own allocation failure) is NGX_DECLINED, as it does not report
