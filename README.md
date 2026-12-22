@@ -165,6 +165,8 @@ verifier:
   `RSA1_5`, `ECDH-ES*`, `PBES2-*`, `zip` and any `crit` are rejected.
 - Key selection follows the same kid-strict policy as
   `nxe_jwx_jws_verify`, and a JWK that declares `alg` is pinned to it.
+  `oct` keys must declare `alg`; those without it are skipped at parse
+  time.
   For `dir`, a JWK `alg` equal to the token's `enc` (e.g. `A128GCM`)
   is also accepted.
 - For `RSA-OAEP*`, at most `NXE_JWX_MAX_JWE_RSA_TRIALS` (4) private-key
@@ -183,8 +185,10 @@ verifier:
   `nxe_jwx_jwe_decode` (the plaintext is wiped first).
   `nxe_jwx_jwe_decode` reports a token-build failure (including
   allocation failure inside `nxe_jwx_decode`) as `NGX_DECLINED`.
-- Keep the decryption keyset (private key material) separate from the
-  verification keyset and never pass it to `nxe_jwx_jws_verify`.
+- The decryption and verification keysets are not interchangeable:
+  decryption accepts only a keyset from `nxe_jwx_jwks_parse_enc`, and
+  `nxe_jwx_jws_verify` / `nxe_jwx_jwks_verify_raw` / `_by_kid` reject
+  such a keyset, all with `NGX_DECLINED`.
 - `nxe_jwx_jwe_decrypt` returns the plaintext in the pool and does not
   wipe it; the caller owns it.
   `nxe_jwx_jwe_decode` wipes it unless a `plaintext` output is given.
