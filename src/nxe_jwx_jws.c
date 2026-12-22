@@ -27,6 +27,7 @@
 #include <openssl/crypto.h>
 #include <openssl/ec.h>
 #include <openssl/ecdsa.h>
+#include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
 #include <openssl/objects.h>
@@ -390,12 +391,8 @@ nxe_jwx_key_compatible(const struct nxe_jwx_key_s *k,
 }
 
 
-/*
- * Single-key verification.  Returns 1 (verified), 0 (rejected), -1
- * (internal error).
- */
 static int
-nxe_jwx_verify_with_key(const struct nxe_jwx_key_s *k,
+nxe_jwx_dispatch_verify(const struct nxe_jwx_key_s *k,
     const nxe_jwx_alg_t *alg, const ngx_str_t *signing_input,
     const ngx_str_t *signature, ngx_pool_t *pool)
 {
@@ -455,6 +452,30 @@ nxe_jwx_verify_with_key(const struct nxe_jwx_key_s *k,
     }
 
     return -1;
+}
+
+
+/*
+ * Single-key verification.  Returns 1 (verified), 0 (rejected), -1
+ * (internal error).
+ */
+static int
+nxe_jwx_verify_with_key(const struct nxe_jwx_key_s *k,
+    const nxe_jwx_alg_t *alg, const ngx_str_t *signing_input,
+    const ngx_str_t *signature, ngx_pool_t *pool)
+{
+    int rc;
+
+    rc = nxe_jwx_dispatch_verify(k, alg, signing_input, signature, pool);
+
+    /* A rejected signature or a failed crypto call leaves entries in the
+     * thread's error queue, which would surface later in unrelated TLS
+     * operations. */
+    if (rc != 1) {
+        ERR_clear_error();
+    }
+
+    return rc;
 }
 
 
