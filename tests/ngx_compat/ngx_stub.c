@@ -116,7 +116,7 @@ ngx_decode_base64url(ngx_str_t *dst, ngx_str_t *src)
     int v;
     u_char *out;
     int bits = 0;
-    int buf = 0;
+    unsigned int buf = 0;    /* high bits are shifted out on purpose */
 
     out = dst->data;
     dst->len = 0;
@@ -130,7 +130,7 @@ ngx_decode_base64url(ngx_str_t *dst, ngx_str_t *src)
         if (v < 0) {
             return NGX_ERROR;
         }
-        buf = (buf << 6) | v;
+        buf = (buf << 6) | (unsigned int) v;
         bits += 6;
         if (bits >= 8) {
             bits -= 8;
