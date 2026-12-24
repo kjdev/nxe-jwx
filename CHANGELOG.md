@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `[NXE_JWX_MIN_RSA_BITS, NXE_JWX_MAX_RSA_BITS]`, as for JWKS keys
   - Keyval documents with smaller keys (e.g. 1024 bit) no longer load
     those keys
+- **BREAKING**: Verify `RS256` / `RS384` / `RS512` only with plain RSA keys
+  - An RSA-PSS key loaded via keyval accepted a PSS signature under an
+    `RS*` header; it now verifies `PS*` only
 
 ### Fixed
 
@@ -20,8 +23,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `nxe_jwx_encode()`, which produced a PSS signature under an `RS*` header
 - Reject encrypted PEM private keys in `nxe_jwx_encode()` instead of
   prompting for a passphrase
-- Return `NGX_ERROR` instead of dereferencing NULL when
-  `nxe_jwx_encode()` receives an `alg` without data
+- Return `NGX_ERROR` when `nxe_jwx_encode()` receives an `alg` or `key`
+  without data; an `alg` without data was dereferenced
+- Skip encrypted PEM public keys in `nxe_jwx_jwks_parse_keyval()` instead
+  of prompting for a passphrase
+- Clear the OpenSSL error queue when loading a PEM key fails
+- Return `NGX_ERROR` when `nxe_jwx_jwks_verify_raw()` / `_by_kid()`
+  receive an `alg`, `msg`, `sig`, `keyid` or `kid` with a non-zero length
+  and no data; all but `keyid` were dereferenced
 
 ## [0.6.0] - 2026-12-23
 
