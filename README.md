@@ -131,12 +131,15 @@ policy (clock-skew tolerance, multiple `aud`, required-claim selection,
 - A JWK that declares `alg` is pinned to that algorithm — if the
   token's `alg` does not match, the key is skipped.  This prevents
   key-confusion across algorithm families.
+- `RS256` / `RS384` / `RS512` are verified only with plain RSA keys.
+  An RSA-PSS key verifies `PS*` only.
 - JWKS entries with `use="enc"` are dropped at parse time so that
   encryption keys cannot be used for signature verification.
 - RSA keys whose modulus falls outside `[NXE_JWX_MIN_RSA_BITS,
   NXE_JWX_MAX_RSA_BITS]` (default 2048…16384 bits) are rejected at
-  parse time: too small to be secure, too large to bound the cost of
-  subsequent signature verifications (slow-verify DoS).
+  parse time on both ingest paths (JWKS and keyval): too small to be
+  secure, too large to bound the cost of subsequent signature
+  verifications (slow-verify DoS).
 - Entries that declare an empty `kid` are rejected at parse time on
   both ingest paths: a JWK with `"kid": ""` in a JWKS document and a
   keyval map whose key is the empty string `""`.  An empty `kid` is
@@ -218,8 +221,9 @@ shares its algorithm table and ECDSA `R||S` ↔ DER conversion:
   An optional `kid` is JSON-escaped via nxe-json before being embedded,
   so an operator-supplied value cannot inject extra header parameters.
 - `key` is the HMAC secret bytes for `HS*` (requires `NXE_JWX_HAVE_HMAC`)
-  or a PEM-encoded **private** key for the asymmetric families. The key
-  type must match the requested algorithm (and curve, for `ES*`).
+  or an unencrypted PEM-encoded **private** key for the asymmetric
+  families. The key type must match the requested algorithm (and curve,
+  for `ES*`); an RSA-PSS key is accepted only for `PS*`.
 - `out` is pool-allocated and NUL-terminated
   (`out->data[out->len] == '\0'`), matching the token-string contract.
 - Because issuing is performed by the operator's own code, failure is
