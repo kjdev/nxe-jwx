@@ -120,6 +120,14 @@ ngx_int_t test_hmac_sign(const u_char *key, size_t key_len,
 ngx_str_t test_pem_pubkey(EVP_PKEY *pkey, ngx_pool_t *pool);
 
 
+/*
+ * Pool-allocated SubjectPublicKeyInfo of pkey as a "PUBLIC KEY" block
+ * encrypted with legacy "Proc-Type" / "DEK-Info" headers.
+ */
+ngx_str_t test_pem_pubkey_encrypted(EVP_PKEY *pkey, const char *pass,
+    ngx_pool_t *pool);
+
+
 /* Pool-allocated PEM-encoded PKCS#8 private key of pkey. */
 ngx_str_t test_pem_privkey(EVP_PKEY *pkey, ngx_pool_t *pool);
 ngx_str_t test_pem_privkey_encrypted(EVP_PKEY *pkey, const char *pass,

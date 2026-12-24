@@ -1754,6 +1754,100 @@ TEST(jwks_keyval_small_rsa_skipped){
     return 0;
 }
 
+TEST(jwks_keyval_encrypted_pem_rejected){
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    ngx_str_t pem, doc;
+    nxe_jwx_jwks_t *jwks;
+    UI_METHOD *method;
+    const UI_METHOD *old;
+
+    ASSERT(pkey != NULL);
+    pem = test_pem_pubkey_encrypted(pkey, TEST_PASSPHRASE, pool);
+    ASSERT(pem.len > 0);
+    doc = make_keyval_doc(&pem, pool);
+    ASSERT(doc.data != NULL);
+
+    method = count_prompts_begin(&old);
+    ASSERT(method != NULL);
+    ERR_clear_error();
+    jwks = nxe_jwx_jwks_parse_keyval(&doc, pool);
+    count_prompts_end(method, old);
+
+    ASSERT(jwks == NULL);
+    ASSERT_EQ_INT(g_prompts, 0);
+    ASSERT_EQ_INT(ERR_peek_error(), 0);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+/* An RSA-PSS public key must not verify under an RS* header. */
+TEST(jwks_keyval_rsa_pss_key_family){
+    static const char payload[] = "{\"sub\":\"x\"}";
+    static const char *const headers[] = {
+        "{\"alg\":\"RS256\"}", "{\"alg\":\"PS256\"}"
+    };
+    static const ngx_int_t expected[] = { NGX_DECLINED, NGX_OK };
+    EVP_PKEY *pkey = test_gen_rsa_pss(2048);
+    ngx_str_t pem, doc, signing, jwt;
+    nxe_jwx_jwks_t *jwks;
+    nxe_jwx_token_t *t;
+    u_char *sig;
+    size_t sig_len;
+    ngx_uint_t i;
+
+    ASSERT(pkey != NULL);
+    pem = test_pem_pubkey(pkey, pool);
+    ASSERT(pem.len > 0);
+    doc = make_keyval_doc(&pem, pool);
+    ASSERT(doc.data != NULL);
+    jwks = nxe_jwx_jwks_parse_keyval(&doc, pool);
+    ASSERT(jwks != NULL);
+
+    for (i = 0; i < 2; i++) {
+        signing = test_signing_input(headers[i], payload, pool);
+        ASSERT_EQ_INT(test_sign(pkey, "SHA256", 1, 0,
+                                signing.data, signing.len,
+                                &sig, &sig_len, pool), NGX_OK);
+        jwt = test_jwt_build(headers[i], payload, sig, sig_len, pool);
+        t = nxe_jwx_decode(&jwt, pool);
+        ASSERT(t != NULL);
+        ASSERT_EQ_INT(nxe_jwx_jws_verify(t, jwks, pool), expected[i]);
+    }
+
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+TEST(jwks_keyval_rsa_rs256_verify){
+    static const char header[] = "{\"alg\":\"RS256\"}";
+    static const char payload[] = "{\"sub\":\"x\"}";
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    ngx_str_t pem, doc, signing, jwt;
+    nxe_jwx_jwks_t *jwks;
+    nxe_jwx_token_t *t;
+    u_char *sig;
+    size_t sig_len;
+
+    ASSERT(pkey != NULL);
+    pem = test_pem_pubkey(pkey, pool);
+    ASSERT(pem.len > 0);
+    doc = make_keyval_doc(&pem, pool);
+    ASSERT(doc.data != NULL);
+    jwks = nxe_jwx_jwks_parse_keyval(&doc, pool);
+    ASSERT(jwks != NULL);
+
+    signing = test_signing_input(header, payload, pool);
+    ASSERT_EQ_INT(test_sign(pkey, "SHA256", 0, 0, signing.data, signing.len,
+                            &sig, &sig_len, pool), NGX_OK);
+    jwt = test_jwt_build(header, payload, sig, sig_len, pool);
+    t = nxe_jwx_decode(&jwt, pool);
+    ASSERT(t != NULL);
+    ASSERT_EQ_INT(nxe_jwx_jws_verify(t, jwks, pool), NGX_OK);
+
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
 TEST(jwks_keyval_empty_object){
     ngx_str_t doc = ngx_string("{}");
     ASSERT(nxe_jwx_jwks_parse_keyval(&doc, pool) == NULL);
@@ -5577,6 +5671,59 @@ TEST(verify_raw_by_kid_tampered){
     return 0;
 }
 
+TEST(verify_raw_str_without_data){
+    EVP_PKEY *pkey;
+    ngx_str_t jwk, doc, sig_s, tp;
+    ngx_str_t kid = ngx_string("k1");
+    ngx_str_t msg = ngx_string("message");
+    ngx_str_t alg = { 5, NULL };
+    ngx_str_t msg_no_data = { 7, NULL };
+    ngx_str_t sig_no_data = { 64, NULL };
+    /* same length as "k1" so that an unguarded lookup compares the bytes */
+    ngx_str_t kid_no_data = { 2, NULL };
+    ngx_str_t tp_no_data = { 0, NULL };
+    nxe_jwx_jwks_t *jwks;
+    u_char *sig;
+    size_t sig_len;
+
+    pkey = test_gen_ed25519(); ASSERT(pkey != NULL);
+    jwk = test_jwk_okp(pkey, "Ed25519", 32, "k1", "EdDSA", pool);
+    doc = test_jwks_build(&jwk, 1, pool);
+    jwks = nxe_jwx_jwks_parse(&doc, pool);
+    ASSERT(jwks != NULL);
+    ASSERT_EQ_INT(nxe_jwx_jwks_thumbprint(jwks, 0, &tp), NGX_OK);
+
+    ASSERT_EQ_INT(test_sign(pkey, NULL, 0, 0, msg.data, msg.len,
+                            &sig, &sig_len, pool), NGX_OK);
+    sig_s.data = sig;
+    sig_s.len = sig_len;
+    tp_no_data.len = tp.len;
+
+    ASSERT_EQ_INT(nxe_jwx_jwks_verify_raw(jwks, &tp, &alg, &msg, &sig_s,
+                                          pool), NGX_ERROR);
+    ASSERT_EQ_INT(nxe_jwx_jwks_verify_raw_by_kid(jwks, &kid, &alg, &msg,
+                                                 &sig_s, pool), NGX_ERROR);
+    ASSERT_EQ_INT(nxe_jwx_jwks_verify_raw(jwks, &tp_no_data, NULL, &msg,
+                                          &sig_s, pool), NGX_ERROR);
+
+    ASSERT_EQ_INT(nxe_jwx_jwks_verify_raw(jwks, &tp, NULL, &msg_no_data,
+                                          &sig_s, pool), NGX_ERROR);
+    ASSERT_EQ_INT(nxe_jwx_jwks_verify_raw(jwks, &tp, NULL, &msg,
+                                          &sig_no_data, pool), NGX_ERROR);
+    ASSERT_EQ_INT(nxe_jwx_jwks_verify_raw_by_kid(jwks, &kid, NULL,
+                                                 &msg_no_data, &sig_s, pool),
+                  NGX_ERROR);
+    ASSERT_EQ_INT(nxe_jwx_jwks_verify_raw_by_kid(jwks, &kid, NULL, &msg,
+                                                 &sig_no_data, pool),
+                  NGX_ERROR);
+    ASSERT_EQ_INT(nxe_jwx_jwks_verify_raw_by_kid(jwks, &kid_no_data, NULL,
+                                                 &msg, &sig_s, pool),
+                  NGX_ERROR);
+
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
 TEST(verify_raw_by_kid_unknown_kid){
     EVP_PKEY *pkey;
     ngx_str_t jwk, doc, sig_s;
@@ -6039,11 +6186,13 @@ TEST(encode_encrypted_pem_rejected){
 
     method = count_prompts_begin(&old);
     ASSERT(method != NULL);
+    ERR_clear_error();
     rc = nxe_jwx_encode(pool, &alg_s, NULL, &claims, &priv, &out);
     count_prompts_end(method, old);
 
     ASSERT_EQ_INT(rc, NGX_ERROR);
     ASSERT_EQ_INT(g_prompts, 0);
+    ASSERT_EQ_INT(ERR_peek_error(), 0);
     EVP_PKEY_free(pkey);
     return 0;
 }
@@ -6322,6 +6471,9 @@ main(void)
     RUN(jwks_keyval_okp_thumbprint_matches_jwks);
     RUN(jwks_keyval_small_rsa_rejected);
     RUN(jwks_keyval_small_rsa_skipped);
+    RUN(jwks_keyval_encrypted_pem_rejected);
+    RUN(jwks_keyval_rsa_pss_key_family);
+    RUN(jwks_keyval_rsa_rs256_verify);
     RUN(jwks_keyval_empty_object);
     RUN(jwks_keyval_empty_kid_skipped);
     RUN(jwks_keyval_empty_kid_only_rejected);
@@ -6459,6 +6611,7 @@ main(void)
     RUN(verify_raw_by_kid_ok);
     RUN(verifiers_reject_decryption_keyset);
     RUN(verify_raw_by_kid_tampered);
+    RUN(verify_raw_str_without_data);
     RUN(verify_raw_by_kid_unknown_kid);
     RUN(verify_raw_by_kid_thumbprint_is_not_a_kid);
     RUN(verify_raw_by_kid_empty_signature_declined);
