@@ -58,6 +58,10 @@ jobs:
         run: |
           make test
         working-directory: tests
+      - name: Test without HMAC
+        run: |
+          make test-nohmac
+        working-directory: tests
       - name: Test ASan
         run: |
           make test-asan
