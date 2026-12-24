@@ -40,6 +40,7 @@ ngx_str_t test_signing_input(const char *header_json, const char *payload_json,
 
 /* Generate keypairs (caller must EVP_PKEY_free). */
 EVP_PKEY *test_gen_rsa(int bits);
+EVP_PKEY *test_gen_rsa_pss(int bits);
 EVP_PKEY *test_gen_ec(int nid);
 EVP_PKEY *test_gen_ed25519(void);
 
@@ -121,6 +122,8 @@ ngx_str_t test_pem_pubkey(EVP_PKEY *pkey, ngx_pool_t *pool);
 
 /* Pool-allocated PEM-encoded PKCS#8 private key of pkey. */
 ngx_str_t test_pem_privkey(EVP_PKEY *pkey, ngx_pool_t *pool);
+ngx_str_t test_pem_privkey_encrypted(EVP_PKEY *pkey, const char *pass,
+    ngx_pool_t *pool);
 
 
 #endif /* TEST_CRYPTO_H */

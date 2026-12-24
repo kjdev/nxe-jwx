@@ -15,6 +15,7 @@
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/objects.h>
+#include <openssl/ui.h>
 
 #include <nxe_json.h>
 
@@ -1533,6 +1534,51 @@ make_keyval_doc(const ngx_str_t *pem, ngx_pool_t *pool)
 
 
 /*
+ * UI method that counts passphrase prompts and answers them correctly, so
+ * that a loader which prompts both is detected and would load the key.
+ */
+#define TEST_PASSPHRASE "secret"
+
+static int g_prompts;
+
+static int
+count_prompt_reader(UI *ui, UI_STRING *uis)
+{
+    if (UI_get_string_type(uis) == UIT_PROMPT
+        || UI_get_string_type(uis) == UIT_VERIFY)
+    {
+        g_prompts++;
+        UI_set_result(ui, uis, TEST_PASSPHRASE);
+    }
+    return 1;
+}
+
+
+static UI_METHOD *
+count_prompts_begin(const UI_METHOD **old)
+{
+    UI_METHOD *method = UI_create_method("count prompts");
+
+    if (method == NULL) {
+        return NULL;
+    }
+    UI_method_set_reader(method, count_prompt_reader);
+    g_prompts = 0;
+    *old = UI_get_default_method();
+    UI_set_default_method(method);
+    return method;
+}
+
+
+static void
+count_prompts_end(UI_METHOD *method, const UI_METHOD *old)
+{
+    UI_set_default_method(old);
+    UI_destroy_method(method);
+}
+
+
+/*
  * Sign an ES256 JWT with `pkey`, then verify it through a keyval-loaded
  * JWKS that holds the same key as a PEM SubjectPublicKeyInfo.  This
  * locks in the kty-from-pkey detection in the keyval path: if
@@ -1650,6 +1696,63 @@ TEST(jwks_keyval_okp_thumbprint_matches_jwks){
     return 0;
 }
 
+
+/* 1024-bit RSA public key, below NXE_JWX_MIN_RSA_BITS. */
+static const char small_rsa_pem[] =
+    "-----BEGIN PUBLIC KEY-----\n"
+    "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDNBJZNyaoCDimFw5R9LJt7+Cn3\n"
+    "wmNY2Z+Y69ZnjU3RETj/CDXXVXXxPqhITtKwutw9fTVo9Zz8wbqMLSXVbBExNfri\n"
+    "FfMYZPg4yZx7dl3QbjnbVHCfY/WomdjjMsqAdXO9BG4WVMBLQzjmkT1ATx7t5i1x\n"
+    "/FBE2ii1d3iSnDjP8QIDAQAB\n"
+    "-----END PUBLIC KEY-----\n";
+
+TEST(jwks_keyval_small_rsa_rejected){
+    ngx_str_t pem, doc;
+
+    pem.data = (u_char *) small_rsa_pem;
+    pem.len = sizeof(small_rsa_pem) - 1;
+    doc = make_keyval_doc(&pem, pool);
+    ASSERT(doc.data != NULL);
+
+    ASSERT(nxe_jwx_jwks_parse_keyval(&doc, pool) == NULL);
+    return 0;
+}
+
+TEST(jwks_keyval_small_rsa_skipped){
+    EVP_PKEY *good = test_gen_rsa(2048);
+    ngx_str_t small, pem, small_doc, good_doc, doc;
+    nxe_jwx_jwks_t *jwks;
+    /* length of {"k":" plus "} around the escaped PEM */
+    const size_t wrap = 8;
+    size_t size;
+
+    ASSERT(good != NULL);
+    small.data = (u_char *) small_rsa_pem;
+    small.len = sizeof(small_rsa_pem) - 1;
+    pem = test_pem_pubkey(good, pool);
+    ASSERT(pem.len > 0);
+    small_doc = make_keyval_doc(&small, pool);
+    good_doc = make_keyval_doc(&pem, pool);
+    ASSERT(small_doc.data != NULL);
+    ASSERT(good_doc.data != NULL);
+
+    size = small_doc.len + good_doc.len + sizeof("small") + sizeof("good");
+    doc.data = ngx_pnalloc(pool, size);
+    ASSERT(doc.data != NULL);
+    doc.len = (size_t) snprintf((char *) doc.data, size,
+                                "{\"small\":\"%.*s\",\"good\":\"%.*s\"}",
+                                (int) (small_doc.len - wrap),
+                                (char *) small_doc.data + 6,
+                                (int) (good_doc.len - wrap),
+                                (char *) good_doc.data + 6);
+    ASSERT(doc.len < size);
+
+    jwks = nxe_jwx_jwks_parse_keyval(&doc, pool);
+    ASSERT(jwks != NULL);
+    ASSERT_EQ_INT(nxe_jwx_jwks_count(jwks), 1);
+    EVP_PKEY_free(good);
+    return 0;
+}
 
 TEST(jwks_keyval_empty_object){
     ngx_str_t doc = ngx_string("{}");
@@ -5901,6 +6004,50 @@ TEST(encode_key_mismatch_rejected){
     return 0;
 }
 
+/* An RSA-PSS key must not sign under an RS* header. */
+TEST(encode_rsa_pss_key_family){
+    EVP_PKEY *pkey = test_gen_rsa_pss(2048);
+    ngx_str_t priv, out;
+    ngx_str_t rs = ngx_string("RS256");
+    ngx_str_t ps = ngx_string("PS256");
+    ngx_str_t claims = ngx_string("{\"sub\":\"x\"}");
+
+    ASSERT(pkey != NULL);
+    priv = test_pem_privkey(pkey, pool);
+    ASSERT(priv.len > 0);
+
+    ASSERT_EQ_INT(nxe_jwx_encode(pool, &rs, NULL, &claims, &priv, &out),
+                  NGX_ERROR);
+    ASSERT_EQ_INT(nxe_jwx_encode(pool, &ps, NULL, &claims, &priv, &out),
+                  NGX_OK);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+TEST(encode_encrypted_pem_rejected){
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    ngx_str_t priv, out;
+    ngx_str_t alg_s = ngx_string("RS256");
+    ngx_str_t claims = ngx_string("{\"sub\":\"x\"}");
+    UI_METHOD *method;
+    const UI_METHOD *old;
+    ngx_int_t rc;
+
+    ASSERT(pkey != NULL);
+    priv = test_pem_privkey_encrypted(pkey, TEST_PASSPHRASE, pool);
+    ASSERT(priv.len > 0);
+
+    method = count_prompts_begin(&old);
+    ASSERT(method != NULL);
+    rc = nxe_jwx_encode(pool, &alg_s, NULL, &claims, &priv, &out);
+    count_prompts_end(method, old);
+
+    ASSERT_EQ_INT(rc, NGX_ERROR);
+    ASSERT_EQ_INT(g_prompts, 0);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
 /* ES256 expects prime256v1; a P-384 key is the wrong curve -> NGX_ERROR. */
 TEST(encode_ec_curve_mismatch_rejected){
     EVP_PKEY *pkey = test_gen_ec(NID_secp384r1);
@@ -6020,6 +6167,9 @@ TEST(encode_null_args_rejected){
     ngx_str_t key = ngx_string("0123456789abcdef0123456789abcdef");
     ngx_str_t claims = ngx_string("{\"sub\":\"x\"}");
     ngx_str_t empty = { 0, NULL };
+    ngx_str_t rs = ngx_string("RS256");
+    ngx_str_t alg_no_data = { 4, NULL };
+    ngx_str_t key_no_data = { 32, NULL };
     ngx_str_t out;
 
     ASSERT_EQ_INT(nxe_jwx_encode(NULL, &alg_s, NULL, &claims, &key, &out),
@@ -6033,6 +6183,16 @@ TEST(encode_null_args_rejected){
     ASSERT_EQ_INT(nxe_jwx_encode(pool, &alg_s, NULL, &claims, &key, NULL),
                   NGX_ERROR);
     ASSERT_EQ_INT(nxe_jwx_encode(pool, &empty, NULL, &claims, &key, &out),
+                  NGX_ERROR);
+    /* len 4 makes an unguarded alg reach the "none" comparison */
+    ASSERT_EQ_INT(nxe_jwx_encode(pool, &alg_no_data, NULL, &claims, &key,
+                                 &out),
+                  NGX_ERROR);
+    ASSERT_EQ_INT(nxe_jwx_encode(pool, &alg_s, NULL, &claims, &key_no_data,
+                                 &out),
+                  NGX_ERROR);
+    ASSERT_EQ_INT(nxe_jwx_encode(pool, &rs, NULL, &claims, &key_no_data,
+                                 &out),
                   NGX_ERROR);
     ASSERT_EQ_INT(nxe_jwx_encode(pool, &alg_s, NULL, &empty, &key, &out),
                   NGX_ERROR);
@@ -6160,6 +6320,8 @@ main(void)
     RUN(jwks_keyval_ec_pem_verifies);
     RUN(jwks_keyval_ec_thumbprint_matches_jwks);
     RUN(jwks_keyval_okp_thumbprint_matches_jwks);
+    RUN(jwks_keyval_small_rsa_rejected);
+    RUN(jwks_keyval_small_rsa_skipped);
     RUN(jwks_keyval_empty_object);
     RUN(jwks_keyval_empty_kid_skipped);
     RUN(jwks_keyval_empty_kid_only_rejected);
@@ -6319,6 +6481,8 @@ main(void)
     RUN(encode_alg_unknown_rejected);
     RUN(encode_key_mismatch_rejected);
     RUN(encode_ec_curve_mismatch_rejected);
+    RUN(encode_rsa_pss_key_family);
+    RUN(encode_encrypted_pem_rejected);
     RUN(encode_bad_pem_rejected);
     RUN(encode_claims_not_object_rejected);
     RUN(encode_claims_invalid_json_rejected);

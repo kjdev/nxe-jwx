@@ -176,13 +176,13 @@ test_signing_input(const char *header_json, const char *payload_json,
 
 /* === keygen === */
 
-EVP_PKEY *
-test_gen_rsa(int bits)
+static EVP_PKEY *
+test_gen_rsa_id(int id, int bits)
 {
     EVP_PKEY *pkey = NULL;
     EVP_PKEY_CTX *ctx;
 
-    ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    ctx = EVP_PKEY_CTX_new_id(id, NULL);
     if (ctx == NULL) {
         return NULL;
     }
@@ -196,6 +196,20 @@ test_gen_rsa(int bits)
     }
     EVP_PKEY_CTX_free(ctx);
     return pkey;
+}
+
+
+EVP_PKEY *
+test_gen_rsa(int bits)
+{
+    return test_gen_rsa_id(EVP_PKEY_RSA, bits);
+}
+
+
+EVP_PKEY *
+test_gen_rsa_pss(int bits)
+{
+    return test_gen_rsa_id(EVP_PKEY_RSA_PSS, bits);
 }
 
 
@@ -877,6 +891,41 @@ test_pem_privkey(EVP_PKEY *pkey, ngx_pool_t *pool)
         return empty;
     }
     if (PEM_write_bio_PKCS8PrivateKey(bio, pkey, NULL, NULL, 0, NULL, NULL)
+        != 1)
+    {
+        BIO_free(bio);
+        return empty;
+    }
+    BIO_get_mem_ptr(bio, &mem);
+    buf = ngx_pnalloc(pool, mem->length);
+    if (buf == NULL) {
+        BIO_free(bio);
+        return empty;
+    }
+    memcpy(buf, mem->data, mem->length);
+    out.data = buf;
+    out.len = mem->length;
+    BIO_free(bio);
+    return out;
+}
+
+
+ngx_str_t
+test_pem_privkey_encrypted(EVP_PKEY *pkey, const char *pass,
+    ngx_pool_t *pool)
+{
+    ngx_str_t empty = { 0, NULL };
+    ngx_str_t out = { 0, NULL };
+    BIO *bio;
+    BUF_MEM *mem;
+    u_char *buf;
+
+    bio = BIO_new(BIO_s_mem());
+    if (bio == NULL) {
+        return empty;
+    }
+    if (PEM_write_bio_PKCS8PrivateKey(bio, pkey, EVP_aes_256_cbc(), NULL, 0,
+                                      NULL, (void *) pass)
         != 1)
     {
         BIO_free(bio);
