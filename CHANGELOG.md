@@ -16,6 +16,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **BREAKING**: Verify `RS256` / `RS384` / `RS512` only with plain RSA keys
   - An RSA-PSS key loaded via keyval accepted a PSS signature under an
     `RS*` header; it now verifies `PS*` only
+- **BREAKING**: Select JWKS keys by purpose using `alg` and `key_ops` in
+  addition to `use`
+  - Verification keysets skip keys whose `alg` is a JWE algorithm or
+    content encryption name
+  - Decryption keysets keep oct keys only with a `dir` / `A*KW` /
+    `A*GCMKW` or content encryption `alg`, and RSA keys with `alg` only
+    for `RSA-OAEP*`
+  - A `use` member must be `sig`, or `enc` for decryption; other strings
+    and non-string values are no longer treated as absent
+  - A `key_ops` member must include `verify`, or `decrypt` / `unwrapKey`
+    for decryption
+  - A skipped key is no longer counted or found by `kid` or thumbprint,
+    and a document with only such keys fails to parse
+  - A token naming the `kid` of a skipped key can be verified or
+    decrypted by a kid-less key in the same keyset; check that the
+    required keys still load before upgrading
+- **BREAKING**: Skip JWKS keys whose `kid` or `alg` is present but empty
+  or not a string, instead of loading them without a `kid` or pinned
+  `alg`
+- **BREAKING**: Decline tokens whose `kid` is present but empty or not a
+  string in `nxe_jwx_jws_verify()` and JWE decryption, instead of trying
+  every key
+- **BREAKING**: Reject RSA public keys (JWKS and keyval) whose exponent is
+  not an odd value of at least 3 smaller than the modulus, or is longer
+  than 64 bits (`NXE_JWX_MAX_RSA_EXPONENT_BITS`)
+  - The same applies to RSA private keys in decryption keysets
+    (`nxe_jwx_jwks_parse_enc()`), for which the 64-bit limit is new
 
 ### Fixed
 
