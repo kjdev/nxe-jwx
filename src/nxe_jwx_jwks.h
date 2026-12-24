@@ -31,6 +31,13 @@
  *   - Unknown / unsupported keys are skipped with a warning; parsing
  *     continues.  The document is considered valid as long as at
  *     least one usable key was decoded.
+ *   - A key is skipped when it is not meant for signature
+ *     verification: use="enc", a "key_ops" that is not an array holding
+ *     "verify", or an "alg" naming a JWE algorithm or content
+ *     encryption.  Other unknown "alg" values are kept.
+ *   - A key is skipped when "kid" or "alg" is present but empty or not
+ *     a string, or when the RSA public exponent is not an odd value of
+ *     at least 3 that is smaller than the modulus.
  *   - For each successfully decoded key an EVP_PKEY (or HMAC raw
  *     buffer) is allocated and a pool cleanup handler is registered
  *     that releases it when the pool is destroyed.
@@ -56,7 +63,8 @@ nxe_jwx_jwks_t *nxe_jwx_jwks_parse(const ngx_str_t *jwks_json,
  *     probes fixed and random bases, so a mismatch the probes detect is
  *     rejected but passing them does not prove that "d" is consistent.
  *   - oct keys (kty=oct) are kept [only if NXE_JWX_HAVE_HMAC] and only
- *     when they carry "alg".  It pins the key management algorithm; with
+ *     when "alg" names a supported "dir" / A*KW / A*GCMKW algorithm or
+ *     content encryption.  It pins the key management algorithm; with
  *     alg "dir" any "enc" of matching key length is accepted, while an
  *     "alg" naming the "enc" (e.g. "A256GCM") limits the key to "dir" with
  *     that "enc".
@@ -64,8 +72,13 @@ nxe_jwx_jwks_t *nxe_jwx_jwks_parse(const ngx_str_t *jwks_json,
  *     algorithm uses them.
  *   - Keys with use="sig" are skipped; use="enc" and an absent "use"
  *     are kept.
+ *   - A "key_ops" member must be an array holding "decrypt" or
+ *     "unwrapKey".
+ *   - An RSA key with "alg" is kept only when it is RSA-OAEP*.
  *
- * A JWK "alg" that is present but empty or not a string skips the key.
+ * A JWK "kid" or "alg" that is present but empty or not a string skips
+ * the key, as does an invalid RSA public exponent (see
+ * nxe_jwx_jwks_parse).
  * JWK fields must be unpadded base64url; anything else in a field this
  * parser decodes rejects the whole document.  Fields of entries skipped
  * before decoding (e.g. a public-only RSA key) are not validated.
@@ -99,7 +112,8 @@ nxe_jwx_jwks_t *nxe_jwx_jwks_parse_enc(const ngx_str_t *jwks_json,
  * (RSA / EC / OKP); the key type is derived from the parsed EVP_PKEY.
  * Any value that does not parse as PEM is skipped with a warning, as is
  * an RSA key whose modulus is outside
- * [NXE_JWX_MIN_RSA_BITS, NXE_JWX_MAX_RSA_BITS].
+ * [NXE_JWX_MIN_RSA_BITS, NXE_JWX_MAX_RSA_BITS] or whose public
+ * exponent is not an odd value of at least 3 smaller than the modulus.
  *
  * HMAC (oct) secrets are intentionally NOT supported here, even when
  * the library is built with NXE_JWX_HAVE_HMAC.  Accepting raw bytes as

@@ -42,6 +42,8 @@
  *     is never validated by a key that explicitly identifies as
  *     kid B, which would otherwise enable key-confusion attacks
  *     against operators who label their keys.
+ *   - A token "kid" that is present but empty or not a string is
+ *     NGX_DECLINED; it is not treated as absent.
  *   - If the token carries no kid, every key whose kty/alg is
  *     compatible is tried.
  *   - When the JWK supplies an "alg" parameter, the token's alg

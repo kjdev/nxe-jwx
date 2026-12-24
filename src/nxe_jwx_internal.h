@@ -75,6 +75,7 @@ nxe_jwx_token_t *nxe_jwx_decode_secret(const ngx_str_t *token_str,
     ngx_pool_t *pool);
 ngx_str_t *nxe_jwx_token_signing_input(nxe_jwx_token_t *token);
 ngx_str_t *nxe_jwx_token_signature(nxe_jwx_token_t *token);
+ngx_flag_t nxe_jwx_token_invalid_kid(const nxe_jwx_token_t *token);
 
 
 /*

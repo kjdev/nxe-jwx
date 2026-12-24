@@ -707,6 +707,151 @@ nxe_jwx_build_okp_key(const nxe_jwx_okp_curve_t *curve,
 }
 
 
+/*
+ * JWE "alg" / "enc" names (RFC 7518).  Kept apart from the decryptor's
+ * tables because a key carrying one of these must not verify signatures
+ * even when this build cannot decrypt with it.
+ */
+typedef enum {
+    NXE_JWX_ALG_USE_OTHER = 0,
+    NXE_JWX_ALG_USE_JWE_RSA,
+    NXE_JWX_ALG_USE_JWE_OCT,
+    NXE_JWX_ALG_USE_JWE_UNSUPPORTED
+} nxe_jwx_alg_use_t;
+
+
+static nxe_jwx_alg_use_t
+nxe_jwx_alg_use(const ngx_str_t *alg)
+{
+    static const struct {
+        const char        *name;
+        nxe_jwx_alg_use_t  use;
+    } names[] = {
+        { "RSA-OAEP",           NXE_JWX_ALG_USE_JWE_RSA },
+        { "RSA-OAEP-256",       NXE_JWX_ALG_USE_JWE_RSA },
+        { "RSA-OAEP-384",       NXE_JWX_ALG_USE_JWE_RSA },
+        { "RSA-OAEP-512",       NXE_JWX_ALG_USE_JWE_RSA },
+        { "dir",                NXE_JWX_ALG_USE_JWE_OCT },
+        { "A128KW",             NXE_JWX_ALG_USE_JWE_OCT },
+        { "A192KW",             NXE_JWX_ALG_USE_JWE_OCT },
+        { "A256KW",             NXE_JWX_ALG_USE_JWE_OCT },
+        { "A128GCMKW",          NXE_JWX_ALG_USE_JWE_OCT },
+        { "A192GCMKW",          NXE_JWX_ALG_USE_JWE_OCT },
+        { "A256GCMKW",          NXE_JWX_ALG_USE_JWE_OCT },
+        { "A128GCM",            NXE_JWX_ALG_USE_JWE_OCT },
+        { "A192GCM",            NXE_JWX_ALG_USE_JWE_OCT },
+        { "A256GCM",            NXE_JWX_ALG_USE_JWE_OCT },
+        { "A128CBC-HS256",      NXE_JWX_ALG_USE_JWE_OCT },
+        { "A192CBC-HS384",      NXE_JWX_ALG_USE_JWE_OCT },
+        { "A256CBC-HS512",      NXE_JWX_ALG_USE_JWE_OCT },
+        { "RSA1_5",             NXE_JWX_ALG_USE_JWE_UNSUPPORTED },
+        { "ECDH-ES",            NXE_JWX_ALG_USE_JWE_UNSUPPORTED },
+        { "ECDH-ES+A128KW",     NXE_JWX_ALG_USE_JWE_UNSUPPORTED },
+        { "ECDH-ES+A192KW",     NXE_JWX_ALG_USE_JWE_UNSUPPORTED },
+        { "ECDH-ES+A256KW",     NXE_JWX_ALG_USE_JWE_UNSUPPORTED },
+        { "PBES2-HS256+A128KW", NXE_JWX_ALG_USE_JWE_UNSUPPORTED },
+        { "PBES2-HS384+A192KW", NXE_JWX_ALG_USE_JWE_UNSUPPORTED },
+        { "PBES2-HS512+A256KW", NXE_JWX_ALG_USE_JWE_UNSUPPORTED },
+    };
+    ngx_uint_t i;
+
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        if (ngx_strlen(names[i].name) == alg->len
+            && ngx_strncmp(alg->data, names[i].name, alg->len) == 0)
+        {
+            return names[i].use;
+        }
+    }
+    return NXE_JWX_ALG_USE_OTHER;
+}
+
+
+/*
+ * RFC 7517 "key_ops".  An absent member places no constraint; a present one
+ * must be an array of strings naming an operation this keyset performs.
+ */
+static ngx_flag_t
+nxe_jwx_key_ops_allow(nxe_json_t *jwk, nxe_jwx_parse_mode_t mode)
+{
+    nxe_json_t *ops, *op;
+    ngx_str_t name;
+    ngx_flag_t allowed = 0;
+    size_t i, n;
+
+    ops = nxe_json_object_get(jwk, "key_ops");
+    if (ops == NULL) {
+        return 1;
+    }
+    if (nxe_json_type(ops) != NXE_JSON_ARRAY) {
+        return 0;
+    }
+
+    n = nxe_json_array_size(ops);
+    for (i = 0; i < n; i++) {
+        op = nxe_json_array_get(ops, i);
+        if (op == NULL || nxe_json_type(op) != NXE_JSON_STRING
+            || nxe_json_string(op, &name) != NGX_OK)
+        {
+            return 0;
+        }
+        if (mode == NXE_JWX_PARSE_SIG) {
+            allowed |= name.len == 6
+                       && ngx_strncmp(name.data, "verify", 6) == 0;
+        } else {
+            allowed |= (name.len == 7
+                        && ngx_strncmp(name.data, "decrypt", 7) == 0)
+                       || (name.len == 9
+                           && ngx_strncmp(name.data, "unwrapKey", 9) == 0);
+        }
+    }
+
+    return allowed;
+}
+
+
+/*
+ * Exponent bounds for public and private keys alike: odd, at least 3 and
+ * below the modulus.  e = 1 makes every signature trivially forgeable.
+ */
+static ngx_flag_t
+nxe_jwx_rsa_exponent_ok(const BIGNUM *e, const BIGNUM *n)
+{
+    return BN_is_odd(e) && !BN_is_one(e) && !BN_is_negative(e)
+           && BN_cmp(e, n) < 0;
+}
+
+
+static ngx_flag_t
+nxe_jwx_rsa_pkey_exponent_ok(EVP_PKEY *pkey)
+{
+    ngx_flag_t ok = 0;
+
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+    BIGNUM *n = NULL, *e = NULL;
+
+    if (EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_RSA_N, &n) == 1
+        && EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_RSA_E, &e) == 1)
+    {
+        ok = nxe_jwx_rsa_exponent_ok(e, n);
+    }
+    BN_free(n);
+    BN_free(e);
+#else
+    const RSA *rsa;
+    const BIGNUM *n = NULL, *e = NULL;
+
+    /* EVP_PKEY_get1_RSA() returns NULL for RSA-PSS keys on 1.1.1 to 1.1.1d */
+    rsa = EVP_PKEY_get0(pkey);
+    if (rsa != NULL) {
+        RSA_get0_key(rsa, &n, &e, NULL);
+        ok = n != NULL && e != NULL && nxe_jwx_rsa_exponent_ok(e, n);
+    }
+#endif
+
+    return ok;
+}
+
+
 /* === Per-kty parse: returns NGX_OK on success, NGX_DECLINED on
  * "unsupported / invalid skip-this-key", NGX_ERROR on hard error. === */
 
@@ -774,6 +919,14 @@ nxe_jwx_parse_rsa(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
             BN_free(e_bn);
             return NGX_DECLINED;
         }
+    }
+
+    if (!nxe_jwx_rsa_exponent_ok(e_bn, n_bn)) {
+        ngx_log_error(NGX_LOG_WARN, log, 0,
+                      "nxe_jwx: RSA jwk has an invalid \"e\"; skipped");
+        BN_free(n_bn);
+        BN_free(e_bn);
+        return NGX_DECLINED;
     }
 
     /*
@@ -852,9 +1005,7 @@ nxe_jwx_rsa_check_private_exp(const BIGNUM *n, const BIGNUM *e,
      * the group order, and the random-base probe below only means something
      * for a valid public exponent.
      */
-    if (!BN_is_odd(e) || BN_is_one(e) || BN_is_negative(e)
-        || BN_cmp(e, n) >= 0)
-    {
+    if (!nxe_jwx_rsa_exponent_ok(e, n)) {
         return NGX_DECLINED;
     }
 
@@ -1337,31 +1488,51 @@ nxe_jwx_parse_one_key(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
         return NGX_DECLINED;
     }
 
-    /* Optional metadata. */
-    if (nxe_jwx_string_field(jwk, "kid", &k->kid) == NGX_OK
-        && k->kid.len == 0)
+    if (!nxe_jwx_key_ops_allow(jwk, mode)) {
+        ngx_log_error(NGX_LOG_INFO, log, 0,
+                      "nxe_jwx: skipping JWK whose \"key_ops\" does not "
+                      "allow this use");
+        return NGX_DECLINED;
+    }
+
+    /*
+     * "kid" and "alg" are optional, but a present one that is not a
+     * non-empty string must not be read as absent: the key would become a
+     * kid-less fallback candidate or lose its algorithm pin.
+     */
+    rc = nxe_jwx_string_field(jwk, "kid", &k->kid);
+    if (nxe_json_object_get(jwk, "kid") != NULL
+        && (rc != NGX_OK || k->kid.len == 0))
     {
-        /*
-         * RFC 7517 leaves "kid" optional, but an explicit empty string
-         * is almost certainly a configuration mistake: the resulting
-         * key would silently become a kid-less fallback candidate at
-         * verification time, mirroring the keyval rejection above.
-         */
         ngx_log_error(NGX_LOG_WARN, log, 0,
-                      "nxe_jwx: JWK has an empty \"kid\"; skipped");
+                      "nxe_jwx: JWK has an invalid \"kid\"; skipped");
         return NGX_DECLINED;
     }
     rc = nxe_jwx_string_field(jwk, "alg", &k->alg);
-    if (mode == NXE_JWX_PARSE_ENC && nxe_json_object_get(jwk, "alg") != NULL
+    if (nxe_json_object_get(jwk, "alg") != NULL
         && (rc != NGX_OK || k->alg.len == 0))
     {
-        /*
-         * The decryptor treats an empty alg as "no pin", so an invalid
-         * value must not be stored as one.
-         */
         ngx_log_error(NGX_LOG_WARN, log, 0,
                       "nxe_jwx: JWK has an invalid \"alg\"; skipped");
         return NGX_DECLINED;
+    }
+    if (k->alg.len > 0) {
+        nxe_jwx_alg_use_t alg_use = nxe_jwx_alg_use(&k->alg);
+        ngx_flag_t fits;
+
+        if (mode == NXE_JWX_PARSE_SIG) {
+            fits = alg_use == NXE_JWX_ALG_USE_OTHER;
+        } else if (kty.len == 3 && ngx_strncmp(kty.data, "RSA", 3) == 0) {
+            fits = alg_use == NXE_JWX_ALG_USE_JWE_RSA;
+        } else {
+            fits = alg_use == NXE_JWX_ALG_USE_JWE_OCT;
+        }
+        if (!fits) {
+            ngx_log_error(NGX_LOG_INFO, log, 0,
+                          "nxe_jwx: skipping JWK whose \"alg\" \"%V\" is "
+                          "for another use", &k->alg);
+            return NGX_DECLINED;
+        }
     }
 #if (NXE_JWX_HAVE_HMAC)
     /*
@@ -1848,6 +2019,15 @@ nxe_jwx_jwks_parse_keyval(const ngx_str_t *keyval_json, ngx_pool_t *pool)
                               &kid, EVP_PKEY_bits(pkey),
                               (ngx_uint_t) NXE_JWX_MIN_RSA_BITS,
                               (ngx_uint_t) NXE_JWX_MAX_RSA_BITS);
+                EVP_PKEY_free(pkey);
+                continue;
+            }
+            if (!nxe_jwx_rsa_pkey_exponent_ok(pkey)) {
+                ngx_log_error(NGX_LOG_WARN, log, 0,
+                              "nxe_jwx: keyval %V has an invalid RSA public"
+                              " exponent; skipped",
+                              &kid);
+                ERR_clear_error();
                 EVP_PKEY_free(pkey);
                 continue;
             }

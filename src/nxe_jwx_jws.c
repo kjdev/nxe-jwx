@@ -554,6 +554,13 @@ nxe_jwx_jws_verify(const nxe_jwx_token_t *token, const nxe_jwx_jwks_t *jwks,
         return NGX_DECLINED;
     }
 
+    /* reading it as absent would let the token try every key */
+    if (nxe_jwx_token_invalid_kid(token)) {
+        ngx_log_error(NGX_LOG_ERR, log, 0,
+                      "nxe_jwx: token has an invalid \"kid\"");
+        return NGX_DECLINED;
+    }
+
     kid = nxe_jwx_token_kid(token);
     has_kid = (kid != NULL && kid->len > 0);
     n = nxe_jwx_jwks_size_internal(jwks);

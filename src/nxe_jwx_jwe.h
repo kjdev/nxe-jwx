@@ -33,7 +33,8 @@
  * Key selection follows the same kid-strict policy as
  * nxe_jwx_jws_verify(): a token kid pins the keys that carry it; an
  * unknown kid falls back to kid-less keys; no kid tries every
- * compatible key.  A JWK "alg" must equal the token's alg.  The one
+ * compatible key.  A token kid that is present but empty or not a
+ * string is NGX_DECLINED.  A JWK "alg" must equal the token's alg.  The one
  * exception is "dir": there a JWK "alg" equal to the token's content
  * encryption algorithm ("enc", e.g. A128GCM) is accepted as well.
  *

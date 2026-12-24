@@ -28,6 +28,8 @@ struct nxe_jwx_token_s {
     /* zero-copy views into the parsed header */
     ngx_str_t   alg;
     ngx_str_t   kid;
+    /* "kid" is present but not a non-empty string */
+    ngx_flag_t  invalid_kid;
 
     /*
      * "<header_b64>.<payload_b64>" -- the signing input that gets
@@ -342,6 +344,8 @@ nxe_jwx_decode_impl(const ngx_str_t *token_str, ngx_pool_t *pool,
     /* Header lookups. */
     nxe_jwx_read_header_string(token->header, "alg", &token->alg);
     nxe_jwx_read_header_string(token->header, "kid", &token->kid);
+    token->invalid_kid = token->kid.len == 0
+                         && nxe_json_object_get(token->header, "kid") != NULL;
 
     return token;
 }
@@ -401,6 +405,13 @@ ngx_str_t *
 nxe_jwx_token_signing_input(nxe_jwx_token_t *token)
 {
     return &token->signing_input;
+}
+
+
+ngx_flag_t
+nxe_jwx_token_invalid_kid(const nxe_jwx_token_t *token)
+{
+    return token->invalid_kid;
 }
 
 

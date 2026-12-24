@@ -260,7 +260,7 @@ jwe_parse(const ngx_str_t *token, ngx_pool_t *pool, jwe_token_t *jt)
 
     if (nxe_json_object_get(hdr, "kid") != NULL) {
         rc = nxe_json_object_get_string(hdr, "kid", &kid_s, pool);
-        if (rc != NGX_OK) {
+        if (rc != NGX_OK || kid_s.len == 0) {
             rc = (rc == NGX_ERROR) ? NGX_ERROR : NGX_DECLINED;
             goto done;
         }

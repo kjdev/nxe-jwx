@@ -61,6 +61,7 @@ nxe_json_t *nxe_jwx_token_payload(const nxe_jwx_token_t *token);
 
 /*
  * "alg" / "kid" claims from the header, or NULL if absent / wrong type.
+ * Decoding accepts an invalid "kid"; nxe_jwx_jws_verify() declines it.
  *
  * The returned data is sourced verbatim from nxe_json_string() (no copy
  * is made by nxe-jwx) and therefore inherits its NUL-termination
