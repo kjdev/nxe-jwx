@@ -1705,7 +1705,8 @@ nxe_jwx_jwks_parse_keyval(const ngx_str_t *keyval_json, ngx_pool_t *pool)
      * Each value must be a PEM-encoded public key (RSA / EC / OKP).
      * Successful PEM load determines the key type via the underlying
      * EVP_PKEY; any value that does not parse as PEM is skipped with
-     * a warning.
+     * a warning, as is an RSA key whose modulus is outside
+     * [NXE_JWX_MIN_RSA_BITS, NXE_JWX_MAX_RSA_BITS].
      *
      * HMAC (oct) secrets are NOT accepted here even when the library
      * is built with NXE_JWX_HAVE_HMAC: a fall-through to "treat the
@@ -1832,7 +1833,20 @@ nxe_jwx_jwks_parse_keyval(const ngx_str_t *keyval_json, ngx_pool_t *pool)
             EVP_PKEY_free(pkey);
             continue;
         }
-        if (kty == NXE_JWX_KTY_EC) {
+        if (kty == NXE_JWX_KTY_RSA) {
+            if (EVP_PKEY_bits(pkey) < NXE_JWX_MIN_RSA_BITS
+                || EVP_PKEY_bits(pkey) > NXE_JWX_MAX_RSA_BITS)
+            {
+                ngx_log_error(NGX_LOG_WARN, log, 0,
+                              "nxe_jwx: keyval %V RSA modulus %d bits is"
+                              " outside [%ui, %ui]; skipped",
+                              &kid, EVP_PKEY_bits(pkey),
+                              (ngx_uint_t) NXE_JWX_MIN_RSA_BITS,
+                              (ngx_uint_t) NXE_JWX_MAX_RSA_BITS);
+                EVP_PKEY_free(pkey);
+                continue;
+            }
+        } else if (kty == NXE_JWX_KTY_EC) {
             const nxe_jwx_ec_curve_t *curve;
 
             curve = nxe_jwx_ec_curve_from_pkey(pkey);

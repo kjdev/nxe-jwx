@@ -97,7 +97,9 @@ nxe_jwx_jwks_t *nxe_jwx_jwks_parse_enc(const ngx_str_t *jwks_json,
  * which lets operators load keys from a flat JSON map rather than a
  * proper JWKS document.  Each value must be a PEM-encoded public key
  * (RSA / EC / OKP); the key type is derived from the parsed EVP_PKEY.
- * Any value that does not parse as PEM is skipped with a warning.
+ * Any value that does not parse as PEM is skipped with a warning, as is
+ * an RSA key whose modulus is outside
+ * [NXE_JWX_MIN_RSA_BITS, NXE_JWX_MAX_RSA_BITS].
  *
  * HMAC (oct) secrets are intentionally NOT supported here, even when
  * the library is built with NXE_JWX_HAVE_HMAC.  Accepting raw bytes as
