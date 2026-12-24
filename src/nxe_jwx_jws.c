@@ -977,8 +977,19 @@ nxe_jwx_hmac_sign(const ngx_str_t *secret, const char *digest_name,
 
 
 /*
+ * Without a callback OpenSSL prompts for the passphrase of an encrypted
+ * PEM, which would block the process on its terminal or stdin.
+ */
+static int
+nxe_jwx_no_passphrase_cb(char *buf, int size, int rwflag, void *userdata)
+{
+    return -1;
+}
+
+
+/*
  * Load a PEM-encoded private key into an EVP_PKEY.  Returns NULL when
- * the bytes are not a valid PEM private key.
+ * the bytes are not a valid unencrypted PEM private key.
  */
 static EVP_PKEY *
 nxe_jwx_load_pem_privkey(const ngx_str_t *pem)
@@ -990,7 +1001,7 @@ nxe_jwx_load_pem_privkey(const ngx_str_t *pem)
     if (bio == NULL) {
         return NULL;
     }
-    pkey = PEM_read_bio_PrivateKey(bio, NULL, NULL, NULL);
+    pkey = PEM_read_bio_PrivateKey(bio, NULL, nxe_jwx_no_passphrase_cb, NULL);
     BIO_free(bio);
     return pkey;
 }
@@ -1008,6 +1019,9 @@ nxe_jwx_privkey_compatible(EVP_PKEY *pkey, const nxe_jwx_alg_t *alg)
 
     switch (alg->family) {
     case NXE_JWX_ALG_FAMILY_RSA:
+        /* An RSA-PSS key would silently produce a PSS signature. */
+        return (pkey_id == EVP_PKEY_RSA) ? 1 : 0;
+
     case NXE_JWX_ALG_FAMILY_RSA_PSS:
         return (pkey_id == EVP_PKEY_RSA || pkey_id == EVP_PKEY_RSA_PSS)
             ? 1 : 0;
@@ -1147,8 +1161,8 @@ nxe_jwx_encode(ngx_pool_t *pool, const ngx_str_t *alg, const ngx_str_t *kid,
     ngx_int_t rc = NGX_ERROR;
     u_char *p;
 
-    if (pool == NULL || alg == NULL || claims == NULL || key == NULL
-        || out == NULL
+    if (pool == NULL || alg == NULL || alg->data == NULL || claims == NULL
+        || key == NULL || key->data == NULL || out == NULL
         || alg->len == 0 || claims->len == 0 || key->len == 0)
     {
         return NGX_ERROR;

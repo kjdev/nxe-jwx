@@ -172,8 +172,9 @@ ngx_int_t nxe_jwx_jwks_verify_raw_by_kid(const nxe_jwx_jwks_t *jwks,
  *   claims  caller-serialised compact JSON OBJECT used verbatim as the
  *           payload.  The caller owns escaping its contents; the
  *           encoder only checks that the bytes parse as a JSON object.
- *   key     HMAC secret bytes for HS*, or a PEM-encoded PRIVATE key for
- *           the asymmetric families.
+ *   key     HMAC secret bytes for HS*, or an unencrypted PEM-encoded
+ *           PRIVATE key for the asymmetric families.  RS* requires a
+ *           plain RSA key; an RSA-PSS key is accepted only for PS*.
  *   out     receives the compact JWS, pool-allocated and NUL-terminated
  *           (out->data[out->len] == '\0', matching the token-string
  *           contract).
@@ -183,8 +184,10 @@ ngx_int_t nxe_jwx_jwks_verify_raw_by_kid(const nxe_jwx_jwks_t *jwks,
  *
  * Return value:
  *   NGX_OK     `out` holds the signed token.
- *   NGX_ERROR  unknown/forbidden alg, key/claims format error, key that
- *              does not match the alg, or any crypto/allocation failure.
+ *   NGX_ERROR  NULL or empty required argument (pool, alg, claims, key,
+ *              out), alg / key without data, unknown/forbidden alg,
+ *              key/claims format error, key that does not match the alg,
+ *              or any crypto/allocation failure.
  *
  * Unlike the verify side there is no NGX_DECLINED: issuing is performed
  * by the operator's own code, so failure modes are not an oracle and
