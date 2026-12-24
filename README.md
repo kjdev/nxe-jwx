@@ -13,7 +13,7 @@ operation:
 
 - an `alg` whitelist plus a hard `none` rejection
 - a kid-strict verification flow
-- fail-closed parsing (RSA bounds, `use="enc"` skip, empty-`kid`
+- fail-closed parsing (RSA bounds, key purpose checks, invalid-`kid`
   rejection)
 - oracle resistance (all failures collapse to one status)
 
@@ -128,13 +128,28 @@ policy (clock-skew tolerance, multiple `aud`, required-claim selection,
   with a different `kid`, even when `kty` / `alg` would otherwise be
   compatible.  When no key matches the `kid`, the second pass is
   restricted to keys that have no `kid` of their own.
+  A key dropped at parse time does not count as a match, so a token
+  naming its `kid` can be accepted by a kid-less key.
+  Do not mix kid-less keys into a keyset where each `kid` must select
+  only its own key.
 - A JWK that declares `alg` is pinned to that algorithm — if the
   token's `alg` does not match, the key is skipped.  This prevents
   key-confusion across algorithm families.
 - `RS256` / `RS384` / `RS512` are verified only with plain RSA keys.
   An RSA-PSS key verifies `PS*` only.
-- JWKS entries with `use="enc"` are dropped at parse time so that
-  encryption keys cannot be used for signature verification.
+- A token `kid` that is present but empty or not a string is rejected,
+  not treated as absent.
+  `nxe_jwx_decode` still accepts such a token.
+- JWKS entries that are not meant for signature verification are dropped
+  at parse time: a `use` other than `sig`, a `key_ops` that is not an array
+  holding `verify`, or an `alg` naming a JWE algorithm or content encryption
+  (e.g. `RSA-OAEP`, `dir`, `A256GCM`).
+- JWKS entries whose `kid` or `alg` is present but empty or not a string
+  are dropped at parse time.
+- RSA public keys whose exponent is not an odd value of at least 3
+  smaller than the modulus, or is longer than
+  `NXE_JWX_MAX_RSA_EXPONENT_BITS` (64 bits), are rejected on both ingest
+  paths.
 - RSA keys whose modulus falls outside `[NXE_JWX_MIN_RSA_BITS,
   NXE_JWX_MAX_RSA_BITS]` (default 2048…16384 bits) are rejected at
   parse time on both ingest paths (JWKS and keyval): too small to be
@@ -168,8 +183,9 @@ verifier:
   `RSA1_5`, `ECDH-ES*`, `PBES2-*`, `zip` and any `crit` are rejected.
 - Key selection follows the same kid-strict policy as
   `nxe_jwx_jws_verify`, and a JWK that declares `alg` is pinned to it.
-  `oct` keys must declare `alg`; those without it are skipped at parse
-  time.
+  `oct` keys must declare a `dir` / `A*KW` / `A*GCMKW` algorithm or a
+  content encryption name as `alg`, and an RSA key that declares `alg`
+  must name `RSA-OAEP*`; other keys are skipped at parse time.
   For `dir`, a JWK `alg` equal to the token's `enc` (e.g. `A128GCM`)
   is also accepted.
 - For `RSA-OAEP*`, at most `NXE_JWX_MAX_JWE_RSA_TRIALS` (4) private-key
@@ -203,8 +219,10 @@ verifier:
   `RSA-OAEP*` anyone holding the public key can produce a valid JWE.
   Do not treat decrypted claims as a verified identity; when the issuer
   must be authenticated, use the nested-JWS workflow above.
-- The JWK `key_ops` member is not evaluated; key usage is decided by
-  `use` and `alg` only.
+- Keys with a `use` other than `enc`, or with a `key_ops` that is not an array
+  holding `decrypt` or `unwrapKey`, are skipped at parse time, as are
+  invalid `kid` / `alg` members and RSA exponents as for verification.
+- A token `kid` that is present but empty or not a string is rejected.
 
 ## Issuing policy
 
