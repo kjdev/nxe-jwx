@@ -6517,6 +6517,34 @@ TEST(jwks_key_ops){
 }
 
 
+TEST(jwks_use){
+    static const char *const sig_skipped[] = {
+        "\"use\":\"enc\"", "\"use\":\"SIG\"", "\"use\":\"foo\"",
+        "\"use\":\"\"", "\"use\":7", "\"use\":null", "\"use\":[\"sig\"]",
+        NULL
+    };
+    static const char *const sig_kept[] = { "\"use\":\"sig\"", NULL };
+    static const char *const enc_skipped[] = {
+        "\"use\":\"sig\"", "\"use\":\"ENC\"", "\"use\":\"foo\"",
+        "\"use\":\"\"", "\"use\":7", "\"use\":null", "\"use\":[\"enc\"]",
+        NULL
+    };
+    static const char *const enc_kept[] = { "\"use\":\"enc\"", NULL };
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    ngx_str_t pub, priv;
+
+    ASSERT(pkey != NULL);
+    pub = test_jwk_rsa(pkey, NULL, NULL, pool);
+    priv = test_jwk_rsa_private(pkey, NULL, NULL, 1, pool);
+    ASSERT(check_members(pub, pub, sig_skipped, 0, 1, pool) == 0);
+    ASSERT(check_members(pub, pub, sig_kept, 0, 2, pool) == 0);
+    ASSERT(check_members(priv, priv, enc_skipped, 1, 1, pool) == 0);
+    ASSERT(check_members(priv, priv, enc_kept, 1, 2, pool) == 0);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
 TEST(jwks_invalid_kid_alg_skipped){
     static const char *const skipped[] = {
         "\"kid\":7", "\"kid\":null", "\"kid\":[\"a\"]", "\"alg\":7",
@@ -6632,12 +6660,21 @@ TEST(jwe_rsa_invalid_token_kid_declined){
 
 
 TEST(jwks_rsa_invalid_exponent_skipped){
-    /* 1, 2, 65536 and a value wider than the modulus */
+    /*
+     * 1, 2, 65536, a value wider than the modulus and the smallest odd
+     * value over 64 bits are skipped; 3 and the largest 64-bit value stay
+     */
     static const u_char e1[] = { 1 }, e2[] = { 2 }, ee[] = { 1, 0, 0 };
     static const u_char e3[] = { 3 };
+    static const u_char e65[] = { 1, 0, 0, 0, 0, 0, 0, 0, 1 };
+    static const u_char e64[] = {
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff
+    };
     u_char n[256], big[257];
-    const u_char *e[] = { e1, e2, ee, big, e3 };
-    const size_t elen[] = { 1, 1, 3, sizeof(big), 1 };
+    const u_char *e[] = { e1, e2, ee, big, e65, e3, e64 };
+    const size_t elen[] = {
+        1, 1, 3, sizeof(big), sizeof(e65), 1, sizeof(e64)
+    };
     EVP_PKEY *pkey = test_gen_rsa(2048);
     ngx_str_t good, jwk, pair[2], doc, n_b64, e_b64;
     nxe_jwx_jwks_t *ks;
@@ -6649,7 +6686,7 @@ TEST(jwks_rsa_invalid_exponent_skipped){
     memset(big, 0xff, sizeof(big));
     n_b64 = test_b64url(n, sizeof(n), pool);
 
-    for (i = 0; i < 5; i++) {
+    for (i = 0; i < 7; i++) {
         e_b64 = test_b64url(e[i], elen[i], pool);
         jwk.data = ngx_pnalloc(pool, n_b64.len + e_b64.len + 64);
         ASSERT(jwk.data != NULL);
@@ -6663,7 +6700,7 @@ TEST(jwks_rsa_invalid_exponent_skipped){
         doc = test_jwks_build(pair, 2, pool);
         ks = nxe_jwx_jwks_parse(&doc, pool);
         ASSERT(ks != NULL);
-        ASSERT_EQ_INT(nxe_jwx_jwks_count(ks), i == 4 ? 2 : 1);
+        ASSERT_EQ_INT(nxe_jwx_jwks_count(ks), i >= 5 ? 2 : 1);
         nxe_jwx_jwks_free(ks);
     }
     EVP_PKEY_free(pkey);
@@ -7029,6 +7066,7 @@ main(void)
     RUN(jwks_sig_excludes_jwe_alg);
     RUN(jwks_enc_rsa_requires_oaep_alg);
     RUN(jwks_key_ops);
+    RUN(jwks_use);
     RUN(jwks_invalid_kid_alg_skipped);
     RUN(jws_verify_invalid_token_kid_declined);
     RUN(jwe_rsa_invalid_token_kid_declined);
