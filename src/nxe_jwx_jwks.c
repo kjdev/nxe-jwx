@@ -1571,9 +1571,10 @@ nxe_jwx_jwks_parse_enc(const ngx_str_t *jwks_json, ngx_pool_t *pool)
 
 
 /*
- * Helper for nxe_jwx_jwks_parse_keyval: try to interpret a value as a
- * PEM public key.  Returns an EVP_PKEY on success, NULL otherwise (no
- * logging at info level; PEM-vs-raw is a normal try-and-fall-through).
+ * Helper for nxe_jwx_jwks_parse_keyval: try to interpret a value as an
+ * unencrypted PEM public key.  Returns an EVP_PKEY on success, NULL
+ * otherwise (no logging at info level; PEM-vs-raw is a normal
+ * try-and-fall-through).
  */
 static EVP_PKEY *
 nxe_jwx_load_pem_pubkey(const ngx_str_t *pem)
@@ -1583,10 +1584,14 @@ nxe_jwx_load_pem_pubkey(const ngx_str_t *pem)
 
     bio = BIO_new_mem_buf(pem->data, (int) pem->len);
     if (bio == NULL) {
+        ERR_clear_error();
         return NULL;
     }
-    pkey = PEM_read_bio_PUBKEY(bio, NULL, NULL, NULL);
+    pkey = PEM_read_bio_PUBKEY(bio, NULL, nxe_jwx_no_passphrase_cb, NULL);
     BIO_free(bio);
+    if (pkey == NULL) {
+        ERR_clear_error();
+    }
     return pkey;
 }
 

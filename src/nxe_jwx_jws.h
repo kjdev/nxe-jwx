@@ -112,7 +112,8 @@ ngx_int_t nxe_jwx_jws_verify(const nxe_jwx_token_t *token,
  *                 nxe_jwx_jwks_has_thumbprint() if the caller needs
  *                 to log "unknown keyid" specifically, and check the
  *                 log for internal errors (NGX_LOG_ERR).
- *   NGX_ERROR     jwks, keyid, msg, sig, or pool is NULL.
+ *   NGX_ERROR     jwks, keyid, msg, sig, or pool is NULL, or keyid /
+ *                 alg / msg / sig has a non-zero length and no data.
  */
 ngx_int_t nxe_jwx_jwks_verify_raw(const nxe_jwx_jwks_t *jwks,
     const ngx_str_t *keyid, const ngx_str_t *alg, const ngx_str_t *msg,
@@ -144,7 +145,8 @@ ngx_int_t nxe_jwx_jwks_verify_raw(const nxe_jwx_jwks_t *jwks,
  *
  * Arguments and return value: same contract as
  * nxe_jwx_jwks_verify_raw(), with `kid` (matched via the same lookup
- * nxe_jwx_jwks_has_kid() uses) in place of `keyid`.
+ * nxe_jwx_jwks_has_kid() uses) in place of `keyid`.  A `kid`
+ * with a non-zero length and no data is also NGX_ERROR.
  */
 ngx_int_t nxe_jwx_jwks_verify_raw_by_kid(const nxe_jwx_jwks_t *jwks,
     const ngx_str_t *kid, const ngx_str_t *alg, const ngx_str_t *msg,

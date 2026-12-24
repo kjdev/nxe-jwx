@@ -98,6 +98,10 @@ nxe_jwx_lookup_alg(const ngx_str_t *alg)
 {
     const nxe_jwx_alg_t *a;
 
+    if (alg->data == NULL) {
+        return NULL;
+    }
+
     for (a = nxe_jwx_algs; a->name != NULL; a++) {
         size_t n = ngx_strlen(a->name);
         if (alg->len == n && ngx_strncmp(alg->data, a->name, n) == 0) {
@@ -356,6 +360,14 @@ nxe_jwx_key_compatible(const struct nxe_jwx_key_s *k,
 
     switch (alg->family) {
     case NXE_JWX_ALG_FAMILY_RSA:
+        /* An RSA-PSS key would verify a PSS signature under RS*. */
+        if (k->kty != NXE_JWX_KTY_RSA
+            || EVP_PKEY_base_id(k->pkey) != EVP_PKEY_RSA)
+        {
+            return 0;
+        }
+        return 1;
+
     case NXE_JWX_ALG_FAMILY_RSA_PSS:
         if (k->kty != NXE_JWX_KTY_RSA) {
             return 0;
@@ -716,7 +728,11 @@ nxe_jwx_jwks_verify_raw(const nxe_jwx_jwks_t *jwks, const ngx_str_t *keyid,
     struct nxe_jwx_key_s *k;
 
     if (jwks == NULL || keyid == NULL || msg == NULL || sig == NULL
-        || pool == NULL)
+        || pool == NULL
+        || (keyid->len > 0 && keyid->data == NULL)
+        || (alg_str != NULL && alg_str->len > 0 && alg_str->data == NULL)
+        || (msg->len > 0 && msg->data == NULL)
+        || (sig->len > 0 && sig->data == NULL))
     {
         return NGX_ERROR;
     }
@@ -742,7 +758,11 @@ nxe_jwx_jwks_verify_raw_by_kid(const nxe_jwx_jwks_t *jwks,
     ngx_uint_t i, n;
 
     if (jwks == NULL || kid == NULL || msg == NULL || sig == NULL
-        || pool == NULL)
+        || pool == NULL
+        || (alg_str != NULL && alg_str->len > 0 && alg_str->data == NULL)
+        || (kid->len > 0 && kid->data == NULL)
+        || (msg->len > 0 && msg->data == NULL)
+        || (sig->len > 0 && sig->data == NULL))
     {
         return NGX_ERROR;
     }
@@ -976,11 +996,7 @@ nxe_jwx_hmac_sign(const ngx_str_t *secret, const char *digest_name,
 #endif
 
 
-/*
- * Without a callback OpenSSL prompts for the passphrase of an encrypted
- * PEM, which would block the process on its terminal or stdin.
- */
-static int
+int
 nxe_jwx_no_passphrase_cb(char *buf, int size, int rwflag, void *userdata)
 {
     return -1;
@@ -999,10 +1015,14 @@ nxe_jwx_load_pem_privkey(const ngx_str_t *pem)
 
     bio = BIO_new_mem_buf(pem->data, (int) pem->len);
     if (bio == NULL) {
+        ERR_clear_error();
         return NULL;
     }
     pkey = PEM_read_bio_PrivateKey(bio, NULL, nxe_jwx_no_passphrase_cb, NULL);
     BIO_free(bio);
+    if (pkey == NULL) {
+        ERR_clear_error();
+    }
     return pkey;
 }
 

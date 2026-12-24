@@ -50,6 +50,15 @@ ngx_int_t nxe_jwx_encode_b64url(ngx_str_t *dst, const ngx_str_t *src,
 
 
 /*
+ * pem_password_cb that supplies no passphrase (defined in nxe_jwx_jws.c).
+ * Every PEM read must pass it: without a callback OpenSSL prompts for the
+ * passphrase of an encrypted PEM, which would block the process on its
+ * terminal or stdin.
+ */
+int nxe_jwx_no_passphrase_cb(char *buf, int size, int rwflag, void *userdata);
+
+
+/*
  * Token internals (defined in nxe_jwx_decode.c).
  *
  * The signing-input buffer is the verbatim bytes "header_b64 . payload_b64"
