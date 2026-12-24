@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING**: Reject keyval RSA public keys whose modulus is outside
+  `[NXE_JWX_MIN_RSA_BITS, NXE_JWX_MAX_RSA_BITS]`, as for JWKS keys
+  - Keyval documents with smaller keys (e.g. 1024 bit) no longer load
+    those keys
+
+### Fixed
+
+- Reject RSA-PSS keys for `RS256` / `RS384` / `RS512` in
+  `nxe_jwx_encode()`, which produced a PSS signature under an `RS*` header
+- Reject encrypted PEM private keys in `nxe_jwx_encode()` instead of
+  prompting for a passphrase
+- Return `NGX_ERROR` instead of dereferencing NULL when
+  `nxe_jwx_encode()` receives an `alg` without data
+
 ## [0.6.0] - 2026-12-23
 
 ### Added
