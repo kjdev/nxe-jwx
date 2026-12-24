@@ -32,12 +32,13 @@
  *     continues.  The document is considered valid as long as at
  *     least one usable key was decoded.
  *   - A key is skipped when it is not meant for signature
- *     verification: use="enc", a "key_ops" that is not an array holding
- *     "verify", or an "alg" naming a JWE algorithm or content
- *     encryption.  Other unknown "alg" values are kept.
+ *     verification: a "use" other than "sig", a "key_ops" that is not an
+ *     array holding "verify", or an "alg" naming a JWE algorithm or
+ *     content encryption.  Other unknown "alg" values are kept.
  *   - A key is skipped when "kid" or "alg" is present but empty or not
  *     a string, or when the RSA public exponent is not an odd value of
- *     at least 3 that is smaller than the modulus.
+ *     at least 3 that is smaller than the modulus and no longer than
+ *     NXE_JWX_MAX_RSA_EXPONENT_BITS.
  *   - For each successfully decoded key an EVP_PKEY (or HMAC raw
  *     buffer) is allocated and a pool cleanup handler is registered
  *     that releases it when the pool is destroyed.
@@ -70,8 +71,7 @@ nxe_jwx_jwks_t *nxe_jwx_jwks_parse(const ngx_str_t *jwks_json,
  *     that "enc".
  *   - EC and OKP keys are skipped: no supported JWE key management
  *     algorithm uses them.
- *   - Keys with use="sig" are skipped; use="enc" and an absent "use"
- *     are kept.
+ *   - A "use" member must be "enc"; an absent one is allowed.
  *   - A "key_ops" member must be an array holding "decrypt" or
  *     "unwrapKey".
  *   - An RSA key with "alg" is kept only when it is RSA-OAEP*.
@@ -113,7 +113,8 @@ nxe_jwx_jwks_t *nxe_jwx_jwks_parse_enc(const ngx_str_t *jwks_json,
  * Any value that does not parse as PEM is skipped with a warning, as is
  * an RSA key whose modulus is outside
  * [NXE_JWX_MIN_RSA_BITS, NXE_JWX_MAX_RSA_BITS] or whose public
- * exponent is not an odd value of at least 3 smaller than the modulus.
+ * exponent is not an odd value of at least 3, smaller than the modulus
+ * and no longer than NXE_JWX_MAX_RSA_EXPONENT_BITS.
  *
  * HMAC (oct) secrets are intentionally NOT supported here, even when
  * the library is built with NXE_JWX_HAVE_HMAC.  Accepting raw bytes as

@@ -810,13 +810,16 @@ nxe_jwx_key_ops_allow(nxe_json_t *jwk, nxe_jwx_parse_mode_t mode)
 
 
 /*
- * Exponent bounds for public and private keys alike: odd, at least 3 and
- * below the modulus.  e = 1 makes every signature trivially forgeable.
+ * Exponent bounds for public and private keys alike: odd, at least 3, below
+ * the modulus and at most NXE_JWX_MAX_RSA_EXPONENT_BITS.  e = 1 makes every
+ * signature trivially forgeable.  A long e makes verification as slow as a
+ * private-key operation, and OpenSSL cannot use one with a large modulus.
  */
 static ngx_flag_t
 nxe_jwx_rsa_exponent_ok(const BIGNUM *e, const BIGNUM *n)
 {
     return BN_is_odd(e) && !BN_is_one(e) && !BN_is_negative(e)
+           && BN_num_bits(e) <= NXE_JWX_MAX_RSA_EXPONENT_BITS
            && BN_cmp(e, n) < 0;
 }
 
@@ -1001,9 +1004,8 @@ nxe_jwx_rsa_check_private_exp(const BIGNUM *n, const BIGNUM *e,
     }
 
     /*
-     * e must be an odd integer in [3, n-1]: an even e cannot be coprime to
-     * the group order, and the random-base probe below only means something
-     * for a valid public exponent.
+     * An even e cannot be coprime to the group order, and the random-base
+     * probe below only means something for a valid public exponent.
      */
     if (!nxe_jwx_rsa_exponent_ok(e, n)) {
         return NGX_DECLINED;
@@ -1472,19 +1474,19 @@ nxe_jwx_parse_one_key(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
     }
 
     /*
-     * RFC 7517 "use" parameter.  Encryption-only keys must not be
-     * used for signature verification.  When the field is absent we
-     * treat the key as suitable for either purpose, which matches
-     * the spec's "no constraint" reading.
+     * An absent RFC 7517 "use" places no constraint.  A present one must
+     * name this keyset's purpose; an unknown or non-string value could
+     * stand for any other purpose.
      */
-    if (nxe_jwx_string_field(jwk, "use", &use) == NGX_OK
-        && use.len == 3
-        && ngx_strncmp(use.data, mode == NXE_JWX_PARSE_SIG ? "enc" : "sig",
-                       3) == 0)
+    if (nxe_json_object_get(jwk, "use") != NULL
+        && (nxe_jwx_string_field(jwk, "use", &use) != NGX_OK
+            || use.len != 3
+            || ngx_strncmp(use.data,
+                           mode == NXE_JWX_PARSE_SIG ? "sig" : "enc", 3) != 0))
     {
         ngx_log_error(NGX_LOG_INFO, log, 0,
-                      "nxe_jwx: skipping JWK with use=\"%s\"",
-                      mode == NXE_JWX_PARSE_SIG ? "enc" : "sig");
+                      "nxe_jwx: skipping JWK whose \"use\" does not allow "
+                      "this use");
         return NGX_DECLINED;
     }
 
