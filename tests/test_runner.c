@@ -15,6 +15,7 @@
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/objects.h>
+#include <openssl/pem.h>
 #include <openssl/ui.h>
 
 #include <nxe_json.h>
@@ -3554,6 +3555,9 @@ TEST(jwe_rejects_verification_keyset){
     jwk = test_jwk_oct(jwe_secret, 16, NULL, "dir", pool);
     doc = test_jwks_build(&jwk, 1, pool);
     encks = nxe_jwx_jwks_parse_enc(&doc, pool);
+    /* a JWE "alg" would keep the key out of a verification keyset */
+    jwk = test_jwk_oct(jwe_secret, 16, NULL, NULL, pool);
+    doc = test_jwks_build(&jwk, 1, pool);
     sigks = nxe_jwx_jwks_parse(&doc, pool);
     ASSERT(encks != NULL);
     ASSERT(sigks != NULL);
@@ -6351,6 +6355,385 @@ TEST(encode_null_args_rejected){
 }
 
 
+/* === Key purpose and field strictness === */
+
+static ngx_str_t
+jwk_add(ngx_str_t jwk, const char *member, ngx_pool_t *pool)
+{
+    ngx_str_t out = { 0, NULL };
+    size_t size = jwk.len + strlen(member) + 2;
+
+    out.data = ngx_pnalloc(pool, size);
+    if (jwk.len == 0 || out.data == NULL) {
+        return out;
+    }
+    out.len = (size_t) snprintf((char *) out.data, size, "%.*s,%s}",
+                                (int) (jwk.len - 1), (char *) jwk.data,
+                                member);
+    return out;
+}
+
+
+/* number of keys kept from [sibling, jwk + member]; the sibling always is */
+static int
+count_with(ngx_str_t sibling, ngx_str_t jwk, const char *member, int enc,
+    ngx_pool_t *pool)
+{
+    ngx_str_t pair[2], doc;
+    nxe_jwx_jwks_t *ks;
+    int n;
+
+    pair[0] = sibling;
+    pair[1] = jwk_add(jwk, member, pool);
+    doc = test_jwks_build(pair, 2, pool);
+    ks = enc ? nxe_jwx_jwks_parse_enc(&doc, pool)
+             : nxe_jwx_jwks_parse(&doc, pool);
+    if (ks == NULL) {
+        return -1;
+    }
+    n = (int) nxe_jwx_jwks_count(ks);
+    nxe_jwx_jwks_free(ks);
+    return n;
+}
+
+
+static int
+check_members(ngx_str_t sibling, ngx_str_t jwk, const char *const *members,
+    int enc, int expected, ngx_pool_t *pool)
+{
+    for (; *members != NULL; members++) {
+        if (count_with(sibling, jwk, *members, enc, pool) != expected) {
+            fprintf(stderr, "  member: %s\n", *members);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+
+TEST(jwks_sig_excludes_jwe_alg){
+    static const char *const skipped[] = {
+        "\"alg\":\"RSA-OAEP\"", "\"alg\":\"RSA-OAEP-256\"",
+        "\"alg\":\"RSA-OAEP-384\"", "\"alg\":\"RSA-OAEP-512\"",
+        "\"alg\":\"dir\"", "\"alg\":\"A128KW\"", "\"alg\":\"A192KW\"",
+        "\"alg\":\"A256KW\"", "\"alg\":\"A128GCMKW\"",
+        "\"alg\":\"A192GCMKW\"", "\"alg\":\"A256GCMKW\"",
+        "\"alg\":\"A128GCM\"", "\"alg\":\"A192GCM\"",
+        "\"alg\":\"A256GCM\"", "\"alg\":\"A128CBC-HS256\"",
+        "\"alg\":\"A192CBC-HS384\"", "\"alg\":\"A256CBC-HS512\"",
+        "\"alg\":\"RSA1_5\"", "\"alg\":\"ECDH-ES\"",
+        "\"alg\":\"ECDH-ES+A128KW\"", "\"alg\":\"ECDH-ES+A192KW\"",
+        "\"alg\":\"ECDH-ES+A256KW\"", "\"alg\":\"PBES2-HS256+A128KW\"",
+        "\"alg\":\"PBES2-HS384+A192KW\"",
+        "\"alg\":\"PBES2-HS512+A256KW\"", NULL
+    };
+    static const char *const kept[] = {
+        "\"alg\":\"RS256\"", "\"alg\":\"unknown\"", NULL
+    };
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    ngx_str_t jwk;
+
+    ASSERT(pkey != NULL);
+    jwk = test_jwk_rsa(pkey, NULL, NULL, pool);
+    ASSERT(check_members(jwk, jwk, skipped, 0, 1, pool) == 0);
+    ASSERT(check_members(jwk, jwk, kept, 0, 2, pool) == 0);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
+TEST(jwks_enc_rsa_requires_oaep_alg){
+    static const char *const skipped[] = {
+        "\"alg\":\"RS256\"", "\"alg\":\"dir\"", "\"alg\":\"A128GCM\"",
+        "\"alg\":\"RSA1_5\"", "\"alg\":\"unknown\"", NULL
+    };
+    static const char *const kept[] = {
+        "\"alg\":\"RSA-OAEP\"", "\"alg\":\"RSA-OAEP-512\"", NULL
+    };
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    ngx_str_t jwk;
+
+    ASSERT(pkey != NULL);
+    jwk = test_jwk_rsa_private(pkey, NULL, NULL, 1, pool);
+    ASSERT(check_members(jwk, jwk, skipped, 1, 1, pool) == 0);
+    ASSERT(check_members(jwk, jwk, kept, 1, 2, pool) == 0);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
+#if (NXE_JWX_HAVE_HMAC)
+TEST(jwks_enc_oct_requires_jwe_alg){
+    static const char *const skipped[] = {
+        "\"alg\":\"HS256\"", "\"alg\":\"RSA-OAEP\"", "\"alg\":\"unknown\"",
+        NULL
+    };
+    static const char *const kept[] = {
+        "\"alg\":\"dir\"", "\"alg\":\"A128KW\"", "\"alg\":\"A128GCMKW\"",
+        "\"alg\":\"A128GCM\"", NULL
+    };
+    ngx_str_t sibling, jwk;
+
+    sibling = test_jwk_oct(jwe_secret, 16, NULL, "dir", pool);
+    jwk = test_jwk_oct(jwe_secret, 16, NULL, NULL, pool);
+    ASSERT(check_members(sibling, jwk, skipped, 1, 1, pool) == 0);
+    ASSERT(check_members(sibling, jwk, kept, 1, 2, pool) == 0);
+    return 0;
+}
+#endif
+
+
+TEST(jwks_key_ops){
+    static const char *const sig_skipped[] = {
+        "\"key_ops\":[\"sign\"]", "\"key_ops\":[\"decrypt\"]",
+        "\"key_ops\":[]", "\"key_ops\":\"verify\"", "\"key_ops\":null",
+        "\"key_ops\":[\"verify\",1]",
+        "\"use\":\"enc\",\"key_ops\":[\"verify\"]",
+        "\"use\":\"sig\",\"key_ops\":[\"sign\"]", NULL
+    };
+    static const char *const sig_kept[] = {
+        "\"key_ops\":[\"verify\"]", "\"key_ops\":[\"sign\",\"verify\"]",
+        NULL
+    };
+    static const char *const enc_skipped[] = {
+        "\"key_ops\":[\"verify\"]", "\"key_ops\":[\"encrypt\",\"wrapKey\"]",
+        "\"key_ops\":[]", "\"use\":\"sig\",\"key_ops\":[\"decrypt\"]", NULL
+    };
+    static const char *const enc_kept[] = {
+        "\"key_ops\":[\"decrypt\"]", "\"key_ops\":[\"unwrapKey\"]", NULL
+    };
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    ngx_str_t pub, priv;
+
+    ASSERT(pkey != NULL);
+    pub = test_jwk_rsa(pkey, NULL, NULL, pool);
+    priv = test_jwk_rsa_private(pkey, NULL, NULL, 1, pool);
+    ASSERT(check_members(pub, pub, sig_skipped, 0, 1, pool) == 0);
+    ASSERT(check_members(pub, pub, sig_kept, 0, 2, pool) == 0);
+    ASSERT(check_members(priv, priv, enc_skipped, 1, 1, pool) == 0);
+    ASSERT(check_members(priv, priv, enc_kept, 1, 2, pool) == 0);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
+TEST(jwks_invalid_kid_alg_skipped){
+    static const char *const skipped[] = {
+        "\"kid\":7", "\"kid\":null", "\"kid\":[\"a\"]", "\"alg\":7",
+        "\"alg\":null", "\"alg\":\"\"", NULL
+    };
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    ngx_str_t pub, priv;
+
+    ASSERT(pkey != NULL);
+    pub = test_jwk_rsa(pkey, NULL, NULL, pool);
+    priv = test_jwk_rsa_private(pkey, NULL, NULL, 1, pool);
+    ASSERT(check_members(pub, pub, skipped, 0, 1, pool) == 0);
+    ASSERT(check_members(priv, priv, skipped, 1, 1, pool) == 0);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
+TEST(jws_verify_invalid_token_kid_declined){
+    static const char *const headers[] = {
+        "{\"alg\":\"RS256\"}", "{\"alg\":\"RS256\",\"kid\":\"k1\"}",
+        "{\"alg\":\"RS256\",\"kid\":\"\"}", "{\"alg\":\"RS256\",\"kid\":7}",
+        "{\"alg\":\"RS256\",\"kid\":null}"
+    };
+    static const ngx_int_t expected[] = {
+        NGX_OK, NGX_OK, NGX_DECLINED, NGX_DECLINED, NGX_DECLINED
+    };
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    ngx_str_t jwk, doc, jwt;
+    nxe_jwx_jwks_t *jwks;
+    nxe_jwx_token_t *t;
+    ngx_uint_t i;
+
+    ASSERT(pkey != NULL);
+    jwk = test_jwk_rsa(pkey, "k1", "RS256", pool);
+    doc = test_jwks_build(&jwk, 1, pool);
+    jwks = nxe_jwx_jwks_parse(&doc, pool);
+    ASSERT(jwks != NULL);
+
+    for (i = 0; i < 5; i++) {
+        ASSERT(make_signed_token(&jwt, headers[i], "{}", pkey, "SHA256", 0,
+                                 0, pool) == NGX_OK);
+        /* decoding stays lenient; only verification refuses */
+        t = nxe_jwx_decode(&jwt, pool);
+        ASSERT(t != NULL);
+        ASSERT_EQ_INT(nxe_jwx_jws_verify(t, jwks, pool), expected[i]);
+    }
+
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
+#if (NXE_JWX_HAVE_HMAC)
+TEST(jwe_invalid_token_kid_declined){
+    static const char *const headers[] = {
+        "{\"alg\":\"dir\",\"enc\":\"A128GCM\",\"kid\":\"k1\"}",
+        "{\"alg\":\"dir\",\"enc\":\"A128GCM\",\"kid\":\"\"}",
+        "{\"alg\":\"dir\",\"enc\":\"A128GCM\",\"kid\":7}",
+        "{\"alg\":\"dir\",\"enc\":\"A128GCM\",\"kid\":null}"
+    };
+    static const u_char pt[] = "x";
+    nxe_jwx_jwks_t *ks;
+    ngx_str_t tok, out;
+    ngx_uint_t i;
+
+    ks = jwe_oct_keyset(pool, jwe_secret, 16, "k1", "dir");
+    ASSERT(ks != NULL);
+    for (i = 0; i < 4; i++) {
+        test_jwe_hdr_override = headers[i];
+        tok = test_jwe_build("dir", "A128GCM", NULL, jwe_secret, 16, NULL,
+                             pt, 1, pool);
+        test_jwe_hdr_override = NULL;
+        ASSERT(tok.len > 0);
+        ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, &out),
+                      i == 0 ? NGX_OK : NGX_DECLINED);
+    }
+    nxe_jwx_jwks_free(ks);
+    return 0;
+}
+#endif
+
+
+TEST(jwe_rsa_invalid_token_kid_declined){
+    static const char *const headers[] = {
+        "{\"alg\":\"RSA-OAEP\",\"enc\":\"A128GCM\",\"kid\":\"k1\"}",
+        "{\"alg\":\"RSA-OAEP\",\"enc\":\"A128GCM\",\"kid\":\"\"}",
+        "{\"alg\":\"RSA-OAEP\",\"enc\":\"A128GCM\",\"kid\":7}",
+        "{\"alg\":\"RSA-OAEP\",\"enc\":\"A128GCM\",\"kid\":null}"
+    };
+    static const u_char pt[] = "x";
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    nxe_jwx_jwks_t *ks;
+    ngx_str_t tok, out;
+    ngx_uint_t i;
+
+    ASSERT(pkey != NULL);
+    ks = jwe_rsa_keyset(pool, pkey, "k1");
+    ASSERT(ks != NULL);
+    for (i = 0; i < 4; i++) {
+        test_jwe_hdr_override = headers[i];
+        tok = test_jwe_build("RSA-OAEP", "A128GCM", NULL, NULL, 0, pkey,
+                             pt, 1, pool);
+        test_jwe_hdr_override = NULL;
+        ASSERT(tok.len > 0);
+        ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, &out),
+                      i == 0 ? NGX_OK : NGX_DECLINED);
+    }
+    nxe_jwx_jwks_free(ks);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
+TEST(jwks_rsa_invalid_exponent_skipped){
+    /* 1, 2, 65536 and a value wider than the modulus */
+    static const u_char e1[] = { 1 }, e2[] = { 2 }, ee[] = { 1, 0, 0 };
+    static const u_char e3[] = { 3 };
+    u_char n[256], big[257];
+    const u_char *e[] = { e1, e2, ee, big, e3 };
+    const size_t elen[] = { 1, 1, 3, sizeof(big), 1 };
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    ngx_str_t good, jwk, pair[2], doc, n_b64, e_b64;
+    nxe_jwx_jwks_t *ks;
+    ngx_uint_t i;
+
+    ASSERT(pkey != NULL);
+    good = test_jwk_rsa(pkey, NULL, NULL, pool);
+    memset(n, 0xff, sizeof(n));
+    memset(big, 0xff, sizeof(big));
+    n_b64 = test_b64url(n, sizeof(n), pool);
+
+    for (i = 0; i < 5; i++) {
+        e_b64 = test_b64url(e[i], elen[i], pool);
+        jwk.data = ngx_pnalloc(pool, n_b64.len + e_b64.len + 64);
+        ASSERT(jwk.data != NULL);
+        jwk.len = (size_t) sprintf((char *) jwk.data,
+                                   "{\"kty\":\"RSA\",\"n\":\"%.*s\","
+                                   "\"e\":\"%.*s\"}",
+                                   (int) n_b64.len, n_b64.data,
+                                   (int) e_b64.len, e_b64.data);
+        pair[0] = good;
+        pair[1] = jwk;
+        doc = test_jwks_build(pair, 2, pool);
+        ks = nxe_jwx_jwks_parse(&doc, pool);
+        ASSERT(ks != NULL);
+        ASSERT_EQ_INT(nxe_jwx_jwks_count(ks), i == 4 ? 2 : 1);
+        nxe_jwx_jwks_free(ks);
+    }
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
+/* SubjectPublicKeyInfo of a 2048-bit RSA key with a one-byte exponent */
+static ngx_str_t
+rsa_pem_with_exponent(u_char e, ngx_pool_t *pool)
+{
+    static const u_char head[] = {
+        0x30, 0x82, 0x01, 0x20, 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48,
+        0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00, 0x03, 0x82, 0x01,
+        0x0d, 0x00, 0x30, 0x82, 0x01, 0x08, 0x02, 0x82, 0x01, 0x01, 0x00
+    };
+    u_char der[sizeof(head) + 256 + 3], *p;
+    ngx_str_t pem = { 0, NULL };
+    BIO *bio;
+    char *data;
+    long len;
+
+    memcpy(der, head, sizeof(head));
+    p = der + sizeof(head);
+    memset(p, 0xff, 256);
+    p += 256;
+    *p++ = 0x02;
+    *p++ = 0x01;
+    *p = e;
+
+    bio = BIO_new(BIO_s_mem());
+    if (bio == NULL
+        || PEM_write_bio(bio, "PUBLIC KEY", "", der, sizeof(der)) <= 0)
+    {
+        BIO_free(bio);
+        return pem;
+    }
+    len = BIO_get_mem_data(bio, &data);
+    pem.data = ngx_pnalloc(pool, (size_t) len);
+    if (pem.data != NULL) {
+        memcpy(pem.data, data, (size_t) len);
+        pem.len = (size_t) len;
+    }
+    BIO_free(bio);
+    return pem;
+}
+
+
+TEST(jwks_keyval_rsa_invalid_exponent_rejected){
+    ngx_str_t pem, doc;
+    nxe_jwx_jwks_t *ks;
+
+    pem = rsa_pem_with_exponent(3, pool);
+    ASSERT(pem.len > 0);
+    doc = make_keyval_doc(&pem, pool);
+    ks = nxe_jwx_jwks_parse_keyval(&doc, pool);
+    ASSERT(ks != NULL);
+    nxe_jwx_jwks_free(ks);
+
+    pem = rsa_pem_with_exponent(1, pool);
+    doc = make_keyval_doc(&pem, pool);
+    ASSERT(nxe_jwx_jwks_parse_keyval(&doc, pool) == NULL);
+
+    pem = rsa_pem_with_exponent(2, pool);
+    doc = make_keyval_doc(&pem, pool);
+    ASSERT(nxe_jwx_jwks_parse_keyval(&doc, pool) == NULL);
+    return 0;
+}
+
+
 /* === main === */
 
 int
@@ -6642,6 +7025,19 @@ main(void)
     RUN(encode_oversized_header_rejected);
     RUN(encode_oversized_token_rejected);
     RUN(encode_null_args_rejected);
+
+    RUN(jwks_sig_excludes_jwe_alg);
+    RUN(jwks_enc_rsa_requires_oaep_alg);
+    RUN(jwks_key_ops);
+    RUN(jwks_invalid_kid_alg_skipped);
+    RUN(jws_verify_invalid_token_kid_declined);
+    RUN(jwe_rsa_invalid_token_kid_declined);
+    RUN(jwks_rsa_invalid_exponent_skipped);
+    RUN(jwks_keyval_rsa_invalid_exponent_rejected);
+#if (NXE_JWX_HAVE_HMAC)
+    RUN(jwks_enc_oct_requires_jwe_alg);
+    RUN(jwe_invalid_token_kid_declined);
+#endif
 
     printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
