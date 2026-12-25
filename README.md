@@ -63,6 +63,20 @@ to include `<openssl/...>` or `<jansson.h>` in their own headers.
   callers that have made an explicit, scoped policy choice to accept
   that a `kid` is not self-certifying.
 
+## Version check
+
+`src/nxe_jwx.h` defines `nxe_jwx_version`
+(`major * 1000000 + minor * 1000 + patch`) and `NXE_JWX_VERSION`
+(string form).
+A consumer can reject an older nxe-jwx at compile time, replacing
+`<required>` with the minimum `nxe_jwx_version` it needs:
+
+```c
+#if !defined(nxe_jwx_version) || nxe_jwx_version < <required>
+#error "nxe-jwx is too old"
+#endif
+```
+
 ## Public API
 
 See [`src/nxe_jwx.h`](src/nxe_jwx.h) and the subheaders for details.
@@ -333,7 +347,7 @@ Without it, JWE decryption is limited to `RSA-OAEP*` key management;
 
 | Library  | Required version | Notes |
 |----------|------------------|-------|
-| nxe-json | >= 0.5.0         | Provided by the parent module as a sibling submodule. The object iteration API (`nxe_json_object_size` / `nxe_json_object_iter*`) used by the multi-kid keyval parser landed in 0.3.0; the `nxe_json_string` NUL-termination contract that `nxe_jwx_token_alg` / `_kid` rely on was published in 0.5.0 |
+| nxe-json | >= 0.6.0         | Provided by the parent module as a sibling submodule. The object iteration API (`nxe_json_object_size` / `nxe_json_object_iter*`) used by the multi-kid keyval parser landed in 0.3.0; the `nxe_json_string` NUL-termination contract that `nxe_jwx_token_alg` / `_kid` rely on was published in 0.5.0; the `nxe_json_version` macro, which `nxe_jwx.h` checks at compile time, was added in 0.6.0 |
 | OpenSSL  | >= 1.1.1         | Both 1.1.x and 3.0+ are supported |
 | jansson  | >= 2.14          | Transitive via nxe-json (`json_object_iter_key_len` requires 2.14) |
 
@@ -344,7 +358,7 @@ nginx module.  The unit test suite uses `tests/ngx_compat/` —
 malloc-backed stubs of the nginx core types — so no nginx source tree
 is required.  It does, however, need the `nxe-json` sources at
 `tests/vendor/nxe-json`, which come from a test-only submodule pinned
-to the supported minimum version (v0.5.0).  Initialise the submodule
+to the supported minimum version (v0.6.0).  Initialise the submodule
 once after cloning:
 
 ```sh
