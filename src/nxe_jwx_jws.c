@@ -533,8 +533,11 @@ nxe_jwx_jws_verify(const nxe_jwx_token_t *token, const nxe_jwx_jwks_t *jwks,
         /* Unsupported alg, including HS* when HMAC is disabled at
          * compile time.  Treat indistinguishable from a verification
          * failure to avoid leaking the policy. */
+        u_char log_buf[NXE_JWX_LOG_VALUE_SIZE];
+        ngx_str_t value = nxe_jwx_log_value(log_buf, alg_str);
+
         ngx_log_error(NGX_LOG_ERR, log, 0,
-                      "nxe_jwx: alg \"%V\" is not supported", alg_str);
+                      "nxe_jwx: alg \"%V\" is not supported", &value);
         return NGX_DECLINED;
     }
 
@@ -1254,8 +1257,11 @@ nxe_jwx_encode(ngx_pool_t *pool, const ngx_str_t *alg, const ngx_str_t *kid,
     if (a == NULL) {
         /* Unsupported alg, including HS* when HMAC is disabled at
          * compile time. */
+        u_char log_buf[NXE_JWX_LOG_VALUE_SIZE];
+        ngx_str_t value = nxe_jwx_log_value(log_buf, alg);
+
         ngx_log_error(NGX_LOG_ERR, log, 0,
-                      "nxe_jwx: encode alg \"%V\" is not supported", alg);
+                      "nxe_jwx: encode alg \"%V\" is not supported", &value);
         return NGX_ERROR;
     }
 

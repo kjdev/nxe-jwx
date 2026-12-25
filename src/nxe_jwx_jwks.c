@@ -1345,8 +1345,11 @@ nxe_jwx_parse_ec(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
     }
     curve = nxe_jwx_lookup_ec_curve(&k->crv);
     if (curve == NULL) {
+        u_char log_buf[NXE_JWX_LOG_VALUE_SIZE];
+        ngx_str_t crv = nxe_jwx_log_value(log_buf, &k->crv);
+
         ngx_log_error(NGX_LOG_WARN, log, 0,
-                      "nxe_jwx: unsupported EC crv \"%V\"", &k->crv);
+                      "nxe_jwx: unsupported EC crv \"%V\"", &crv);
         return NGX_DECLINED;
     }
 
@@ -1403,8 +1406,11 @@ nxe_jwx_parse_okp(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
     }
     curve = nxe_jwx_lookup_okp_curve(&k->crv);
     if (curve == NULL) {
+        u_char log_buf[NXE_JWX_LOG_VALUE_SIZE];
+        ngx_str_t crv = nxe_jwx_log_value(log_buf, &k->crv);
+
         ngx_log_error(NGX_LOG_WARN, log, 0,
-                      "nxe_jwx: unsupported OKP crv \"%V\"", &k->crv);
+                      "nxe_jwx: unsupported OKP crv \"%V\"", &crv);
         return NGX_DECLINED;
     }
 
@@ -1530,9 +1536,12 @@ nxe_jwx_parse_one_key(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
             fits = alg_use == NXE_JWX_ALG_USE_JWE_OCT;
         }
         if (!fits) {
+            u_char log_buf[NXE_JWX_LOG_VALUE_SIZE];
+            ngx_str_t alg = nxe_jwx_log_value(log_buf, &k->alg);
+
             ngx_log_error(NGX_LOG_INFO, log, 0,
                           "nxe_jwx: skipping JWK whose \"alg\" \"%V\" is "
-                          "for another use", &k->alg);
+                          "for another use", &alg);
             return NGX_DECLINED;
         }
     }
@@ -1572,9 +1581,12 @@ nxe_jwx_parse_one_key(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
         )
     {
         /* No supported JWE key management algorithm uses EC / OKP keys. */
+        u_char log_buf[NXE_JWX_LOG_VALUE_SIZE];
+        ngx_str_t value = nxe_jwx_log_value(log_buf, &kty);
+
         ngx_log_error(NGX_LOG_INFO, log, 0,
                       "nxe_jwx: kty \"%V\" is not usable for decryption",
-                      &kty);
+                      &value);
         return NGX_DECLINED;
     }
 
@@ -1591,8 +1603,11 @@ nxe_jwx_parse_one_key(struct nxe_jwx_key_s *k, nxe_json_t *jwk,
         rc = nxe_jwx_parse_oct(k, jwk, pool, log);
 #endif
     } else {
+        u_char log_buf[NXE_JWX_LOG_VALUE_SIZE];
+        ngx_str_t value = nxe_jwx_log_value(log_buf, &kty);
+
         ngx_log_error(NGX_LOG_WARN, log, 0,
-                      "nxe_jwx: unsupported kty \"%V\"", &kty);
+                      "nxe_jwx: unsupported kty \"%V\"", &value);
         return NGX_DECLINED;
     }
 
@@ -1948,6 +1963,8 @@ nxe_jwx_jwks_parse_keyval(const ngx_str_t *keyval_json, ngx_pool_t *pool)
          it = nxe_json_object_iter_next(root, it))
     {
         ngx_str_t kid;
+        ngx_str_t log_kid;
+        u_char log_buf[NXE_JWX_LOG_VALUE_SIZE];
         ngx_str_t val;
         nxe_json_t *val_node;
         struct nxe_jwx_key_s *k;
@@ -1973,11 +1990,13 @@ nxe_jwx_jwks_parse_keyval(const ngx_str_t *keyval_json, ngx_pool_t *pool)
                           "nxe_jwx: keyval has an empty kid; skipped");
             continue;
         }
+        log_kid = nxe_jwx_log_value(log_buf, &kid);
+
         val_node = nxe_json_object_iter_value(it);
         if (val_node == NULL || nxe_json_type(val_node) != NXE_JSON_STRING) {
             ngx_log_error(NGX_LOG_WARN, log, 0,
-                          "nxe_jwx: keyval %V is not a string; skipped",
-                          &kid);
+                          "nxe_jwx: keyval \"%V\" is not a string; skipped",
+                          &log_kid);
             continue;
         }
         if (nxe_json_string(val_node, &val) != NGX_OK || val.len == 0) {
@@ -1998,16 +2017,16 @@ nxe_jwx_jwks_parse_keyval(const ngx_str_t *keyval_json, ngx_pool_t *pool)
              * through a proper JWKS oct entry.
              */
             ngx_log_error(NGX_LOG_WARN, log, 0,
-                          "nxe_jwx: keyval %V is not a valid PEM public key;"
-                          " skipped",
-                          &kid);
+                          "nxe_jwx: keyval \"%V\" is not a valid PEM public"
+                          " key; skipped",
+                          &log_kid);
             continue;
         }
         kty = nxe_jwx_kty_from_pkey(pkey);
         if (kty == NXE_JWX_KTY_UNKNOWN) {
             ngx_log_error(NGX_LOG_WARN, log, 0,
-                          "nxe_jwx: keyval %V has unsupported PEM key type",
-                          &kid);
+                          "nxe_jwx: keyval \"%V\" has unsupported PEM key type",
+                          &log_kid);
             EVP_PKEY_free(pkey);
             continue;
         }
@@ -2016,9 +2035,9 @@ nxe_jwx_jwks_parse_keyval(const ngx_str_t *keyval_json, ngx_pool_t *pool)
                 || EVP_PKEY_bits(pkey) > NXE_JWX_MAX_RSA_BITS)
             {
                 ngx_log_error(NGX_LOG_WARN, log, 0,
-                              "nxe_jwx: keyval %V RSA modulus %d bits is"
+                              "nxe_jwx: keyval \"%V\" RSA modulus %d bits is"
                               " outside [%ui, %ui]; skipped",
-                              &kid, EVP_PKEY_bits(pkey),
+                              &log_kid, EVP_PKEY_bits(pkey),
                               (ngx_uint_t) NXE_JWX_MIN_RSA_BITS,
                               (ngx_uint_t) NXE_JWX_MAX_RSA_BITS);
                 EVP_PKEY_free(pkey);
@@ -2026,9 +2045,9 @@ nxe_jwx_jwks_parse_keyval(const ngx_str_t *keyval_json, ngx_pool_t *pool)
             }
             if (!nxe_jwx_rsa_pkey_exponent_ok(pkey)) {
                 ngx_log_error(NGX_LOG_WARN, log, 0,
-                              "nxe_jwx: keyval %V has an invalid RSA public"
+                              "nxe_jwx: keyval \"%V\" has an invalid RSA public"
                               " exponent; skipped",
-                              &kid);
+                              &log_kid);
                 ERR_clear_error();
                 EVP_PKEY_free(pkey);
                 continue;
@@ -2039,9 +2058,9 @@ nxe_jwx_jwks_parse_keyval(const ngx_str_t *keyval_json, ngx_pool_t *pool)
             curve = nxe_jwx_ec_curve_from_pkey(pkey);
             if (curve == NULL) {
                 ngx_log_error(NGX_LOG_WARN, log, 0,
-                              "nxe_jwx: keyval %V has an unsupported EC"
+                              "nxe_jwx: keyval \"%V\" has an unsupported EC"
                               " curve; skipped",
-                              &kid);
+                              &log_kid);
                 EVP_PKEY_free(pkey);
                 continue;
             }
@@ -2053,9 +2072,9 @@ nxe_jwx_jwks_parse_keyval(const ngx_str_t *keyval_json, ngx_pool_t *pool)
             curve = nxe_jwx_okp_curve_from_pkey(pkey);
             if (curve == NULL) {
                 ngx_log_error(NGX_LOG_WARN, log, 0,
-                              "nxe_jwx: keyval %V has an unsupported OKP"
+                              "nxe_jwx: keyval \"%V\" has an unsupported OKP"
                               " curve; skipped",
-                              &kid);
+                              &log_kid);
                 EVP_PKEY_free(pkey);
                 continue;
             }
@@ -2077,7 +2096,7 @@ nxe_jwx_jwks_parse_keyval(const ngx_str_t *keyval_json, ngx_pool_t *pool)
         if (nxe_jwx_jwk_thumbprint(k, pool) == NGX_ERROR) {
             ngx_log_error(NGX_LOG_WARN, log, 0,
                           "nxe_jwx: failed to compute JWK thumbprint for"
-                          " keyval %V", &kid);
+                          " keyval \"%V\"", &log_kid);
         }
 
         jwks->nkeys++;

@@ -30,6 +30,58 @@ nxe_jwx_log(ngx_pool_t *pool)
 }
 
 
+#define NXE_JWX_LOG_VALUE_MAX  64
+
+/* One byte expands to at most 4 ("\\xHH"); 3 more for "...". */
+#define NXE_JWX_LOG_VALUE_SIZE (NXE_JWX_LOG_VALUE_MAX * 4 + 3)
+
+
+/*
+ * Make a string taken from a token or a key document safe to log.
+ * Everything but printable ASCII, as well as '"' and '\', is written as
+ * "\xHH", so that the value can neither forge log lines nor escape the
+ * quotes around it.  Only the first NXE_JWX_LOG_VALUE_MAX bytes are kept,
+ * followed by "..." if any were dropped.
+ * The result points into `buf`, which must hold NXE_JWX_LOG_VALUE_SIZE bytes.
+ */
+static ngx_inline ngx_str_t
+nxe_jwx_log_value(u_char *buf, const ngx_str_t *value)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    ngx_str_t out;
+    u_char *p, c;
+    size_t i, n;
+
+    n = value->len < NXE_JWX_LOG_VALUE_MAX
+        ? value->len : NXE_JWX_LOG_VALUE_MAX;
+    p = buf;
+
+    for (i = 0; i < n; i++) {
+        c = value->data[i];
+
+        if (c >= 0x20 && c < 0x7f && c != '"' && c != '\\') {
+            *p++ = c;
+            continue;
+        }
+
+        *p++ = '\\';
+        *p++ = 'x';
+        *p++ = (u_char) hex[c >> 4];
+        *p++ = (u_char) hex[c & 0x0f];
+    }
+
+    if (n < value->len) {
+        ngx_memcpy(p, "...", 3);
+        p += 3;
+    }
+
+    out.data = buf;
+    out.len = (size_t) (p - buf);
+
+    return out;
+}
+
+
 /* ngx_str_t equality, empty strings compare equal regardless of data. */
 static ngx_inline ngx_flag_t
 nxe_jwx_str_eq(const ngx_str_t *a, const ngx_str_t *b)
