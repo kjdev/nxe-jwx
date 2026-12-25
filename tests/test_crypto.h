@@ -41,6 +41,13 @@ ngx_str_t test_signing_input(const char *header_json, const char *payload_json,
 /* Generate keypairs (caller must EVP_PKEY_free). */
 EVP_PKEY *test_gen_rsa(int bits);
 EVP_PKEY *test_gen_rsa_pss(int bits);
+/* RSA key with the public exponent 2^64 + 1, which is 65 bits long */
+EVP_PKEY *test_gen_rsa_long_exponent(int bits);
+/*
+ * RSA key assembled from two primes of the given sizes, so that an undersized
+ * modulus is produced without asking the RSA key generator for one.
+ */
+EVP_PKEY *test_gen_rsa_from_primes(int p_bits, int q_bits);
 EVP_PKEY *test_gen_ec(int nid);
 EVP_PKEY *test_gen_ed25519(void);
 

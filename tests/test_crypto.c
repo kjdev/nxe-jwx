@@ -26,6 +26,7 @@
 
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
 #include <openssl/core_names.h>
+#include <openssl/param_build.h>
 #endif
 
 #include "test_crypto.h"
@@ -211,6 +212,188 @@ EVP_PKEY *
 test_gen_rsa_pss(int bits)
 {
     return test_gen_rsa_id(EVP_PKEY_RSA_PSS, bits);
+}
+
+
+EVP_PKEY *
+test_gen_rsa_long_exponent(int bits)
+{
+    EVP_PKEY *pkey = NULL;
+    EVP_PKEY_CTX *ctx;
+    BIGNUM *e;
+
+    ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, NULL);
+    e = BN_new();
+    if (ctx == NULL || e == NULL
+        || !BN_set_bit(e, 64) || !BN_set_bit(e, 0)
+        || EVP_PKEY_keygen_init(ctx) <= 0
+        || EVP_PKEY_CTX_set_rsa_keygen_bits(ctx, bits) <= 0)
+    {
+        goto done;
+    }
+
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+    if (EVP_PKEY_CTX_set1_rsa_keygen_pubexp(ctx, e) <= 0) {
+        goto done;
+    }
+#else
+    /* the context owns e once this succeeds */
+    if (EVP_PKEY_CTX_set_rsa_keygen_pubexp(ctx, e) <= 0) {
+        goto done;
+    }
+    e = NULL;
+#endif
+
+    if (EVP_PKEY_keygen(ctx, &pkey) <= 0) {
+        EVP_PKEY_free(pkey);
+        pkey = NULL;
+    }
+
+done:
+    BN_free(e);
+    EVP_PKEY_CTX_free(ctx);
+    return pkey;
+}
+
+
+static EVP_PKEY *
+test_rsa_from_numbers(BIGNUM *num[8])
+{
+    EVP_PKEY *pkey = NULL;
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+    static const char *const names[8] = {
+        OSSL_PKEY_PARAM_RSA_N, OSSL_PKEY_PARAM_RSA_E,
+        OSSL_PKEY_PARAM_RSA_D, OSSL_PKEY_PARAM_RSA_FACTOR1,
+        OSSL_PKEY_PARAM_RSA_FACTOR2, OSSL_PKEY_PARAM_RSA_EXPONENT1,
+        OSSL_PKEY_PARAM_RSA_EXPONENT2, OSSL_PKEY_PARAM_RSA_COEFFICIENT1
+    };
+    OSSL_PARAM_BLD *bld = OSSL_PARAM_BLD_new();
+    OSSL_PARAM *params = NULL;
+    EVP_PKEY_CTX *ctx = NULL;
+    size_t i;
+
+    if (bld == NULL) {
+        return NULL;
+    }
+    for (i = 0; i < 8; i++) {
+        if (!OSSL_PARAM_BLD_push_BN(bld, names[i], num[i])) {
+            goto done;
+        }
+    }
+    params = OSSL_PARAM_BLD_to_param(bld);
+    ctx = EVP_PKEY_CTX_new_from_name(NULL, "RSA", NULL);
+    if (params == NULL || ctx == NULL
+        || EVP_PKEY_fromdata_init(ctx) <= 0
+        || EVP_PKEY_fromdata(ctx, &pkey, EVP_PKEY_KEYPAIR, params) <= 0)
+    {
+        pkey = NULL;
+    }
+
+done:
+    EVP_PKEY_CTX_free(ctx);
+    OSSL_PARAM_free(params);
+    OSSL_PARAM_BLD_free(bld);
+#else
+    RSA *rsa = RSA_new();
+    BIGNUM *dup[8] = { NULL };
+    size_t i;
+
+    for (i = 0; i < 8; i++) {
+        dup[i] = BN_dup(num[i]);
+        if (dup[i] == NULL) {
+            goto done;
+        }
+    }
+    /* each successful set0 call transfers ownership to rsa */
+    if (rsa == NULL || !RSA_set0_key(rsa, dup[0], dup[1], dup[2])) {
+        goto done;
+    }
+    dup[0] = dup[1] = dup[2] = NULL;
+    if (!RSA_set0_factors(rsa, dup[3], dup[4])) {
+        goto done;
+    }
+    dup[3] = dup[4] = NULL;
+    if (!RSA_set0_crt_params(rsa, dup[5], dup[6], dup[7])) {
+        goto done;
+    }
+    dup[5] = dup[6] = dup[7] = NULL;
+
+    pkey = EVP_PKEY_new();
+    if (pkey != NULL && EVP_PKEY_assign_RSA(pkey, rsa)) {
+        rsa = NULL;
+    } else {
+        EVP_PKEY_free(pkey);
+        pkey = NULL;
+    }
+
+done:
+    for (i = 0; i < 8; i++) {
+        BN_free(dup[i]);
+    }
+    RSA_free(rsa);
+#endif
+    return pkey;
+}
+
+
+EVP_PKEY *
+test_gen_rsa_from_primes(int p_bits, int q_bits)
+{
+    EVP_PKEY *pkey = NULL;
+    BN_CTX *ctx = BN_CTX_new();
+    BIGNUM *num[8] = { NULL };
+    BIGNUM *p1 = BN_new(), *q1 = BN_new(), *phi = BN_new();
+    BIGNUM *n, *e, *d, *p, *q;
+    size_t i;
+
+    for (i = 0; i < 8; i++) {
+        num[i] = BN_new();
+        if (num[i] == NULL) {
+            goto done;
+        }
+    }
+    if (ctx == NULL || p1 == NULL || q1 == NULL || phi == NULL) {
+        goto done;
+    }
+    n = num[0];
+    e = num[1];
+    d = num[2];
+    p = num[3];
+    q = num[4];
+
+    if (!BN_set_word(e, 65537)) {
+        goto done;
+    }
+    /* retry until e is invertible modulo (p - 1)(q - 1) */
+    do {
+        if (!BN_generate_prime_ex(p, p_bits, 0, NULL, NULL, NULL)
+            || !BN_generate_prime_ex(q, q_bits, 0, NULL, NULL, NULL)
+            || !BN_sub(p1, p, BN_value_one())
+            || !BN_sub(q1, q, BN_value_one()))
+        {
+            goto done;
+        }
+    } while (BN_mod_word(p, 65537) == 1 || BN_mod_word(q, 65537) == 1);
+
+    if (BN_mul(n, p, q, ctx)
+        && BN_mul(phi, p1, q1, ctx)
+        && BN_mod_inverse(d, e, phi, ctx) != NULL
+        && BN_mod(num[5], d, p1, ctx)
+        && BN_mod(num[6], d, q1, ctx)
+        && BN_mod_inverse(num[7], q, p, ctx) != NULL)
+    {
+        pkey = test_rsa_from_numbers(num);
+    }
+
+done:
+    for (i = 0; i < 8; i++) {
+        BN_free(num[i]);
+    }
+    BN_free(p1);
+    BN_free(q1);
+    BN_free(phi);
+    BN_CTX_free(ctx);
+    return pkey;
 }
 
 

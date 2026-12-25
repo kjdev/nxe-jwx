@@ -6315,6 +6315,155 @@ TEST(encode_oversized_token_rejected){
     return 0;
 }
 
+TEST(encode_rsa_modulus_below_min_rejected){
+    static const char *algs[] = { "RS256", "PS256" };
+    /* primes with the top two bits set give a modulus of exactly 2047 bits */
+    EVP_PKEY *pkey = test_gen_rsa_from_primes(1024, 1023);
+    EVP_PKEY *control = test_gen_rsa_from_primes(1024, 1024);
+    ngx_str_t priv, control_priv, alg_s, out;
+    ngx_str_t claims = ngx_string("{\"sub\":\"x\"}");
+    size_t i;
+
+    ASSERT(pkey != NULL && control != NULL);
+    ASSERT_EQ_INT(EVP_PKEY_bits(pkey), 2047);
+    priv = test_pem_privkey(pkey, pool);
+    control_priv = test_pem_privkey(control, pool);
+    ASSERT(priv.len > 0 && control_priv.len > 0);
+
+    for (i = 0; i < sizeof(algs) / sizeof(algs[0]); i++) {
+        alg_s.data = (u_char *) algs[i];
+        alg_s.len = strlen(algs[i]);
+        /* the same construction signs at 2048 bits, so only size differs */
+        ASSERT_EQ_INT(nxe_jwx_encode(pool, &alg_s, NULL, &claims,
+                                     &control_priv, &out), NGX_OK);
+        ASSERT_EQ_INT(nxe_jwx_encode(pool, &alg_s, NULL, &claims, &priv, &out),
+                      NGX_ERROR);
+        ASSERT(out.data == NULL && out.len == 0);
+    }
+
+    EVP_PKEY_free(pkey);
+    EVP_PKEY_free(control);
+    return 0;
+}
+
+TEST(encode_rsa_long_exponent_rejected){
+    static const char *algs[] = { "RS256", "PS256" };
+    EVP_PKEY *pkey = test_gen_rsa_long_exponent(2048);
+    ngx_str_t priv, alg_s, out;
+    ngx_str_t claims = ngx_string("{\"sub\":\"x\"}");
+    size_t i;
+
+    ASSERT(pkey != NULL);
+    priv = test_pem_privkey(pkey, pool);
+    ASSERT(priv.len > 0);
+
+    for (i = 0; i < sizeof(algs) / sizeof(algs[0]); i++) {
+        alg_s.data = (u_char *) algs[i];
+        alg_s.len = strlen(algs[i]);
+        ASSERT_EQ_INT(nxe_jwx_encode(pool, &alg_s, NULL, &claims, &priv, &out),
+                      NGX_ERROR);
+        ASSERT(out.data == NULL && out.len == 0);
+    }
+
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+#if (NXE_JWX_HAVE_HMAC)
+TEST(encode_hmac_key_length){
+    static const struct {
+        const char *alg;
+        size_t      min;
+    } cases[] = { { "HS256", 32 }, { "HS384", 48 }, { "HS512", 64 } };
+    u_char secret[64];
+    ngx_str_t key, alg_s, out;
+    ngx_str_t claims = ngx_string("{\"sub\":\"x\"}");
+    size_t i;
+
+    ngx_memset(secret, 'k', sizeof(secret));
+    key.data = secret;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        alg_s.data = (u_char *) cases[i].alg;
+        alg_s.len = strlen(cases[i].alg);
+
+        key.len = cases[i].min - 1;
+        ASSERT_EQ_INT(nxe_jwx_encode(pool, &alg_s, NULL, &claims, &key, &out),
+                      NGX_ERROR);
+        ASSERT(out.data == NULL && out.len == 0);
+
+        key.len = cases[i].min;
+        ASSERT_EQ_INT(nxe_jwx_encode(pool, &alg_s, NULL, &claims, &key, &out),
+                      NGX_OK);
+    }
+
+    return 0;
+}
+
+TEST(encode_hmac_pem_key_rejected){
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    ngx_str_t priv, out;
+    ngx_str_t alg_s = ngx_string("HS256");
+    ngx_str_t claims = ngx_string("{\"sub\":\"x\"}");
+    ngx_str_t pub = ngx_string("-----BEGIN PUBLIC KEY-----\n"
+                               "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE\n"
+                               "-----END PUBLIC KEY-----\n");
+    ngx_str_t preceded = ngx_string("Bag Attributes\n"
+                                    "-----BEGIN CERTIFICATE-----\n"
+                                    "MIIBszCCAVmgAwIBAgIUQ\n");
+
+    ASSERT(pkey != NULL);
+    priv = test_pem_privkey(pkey, pool);
+    ASSERT(priv.len > 0);
+
+    ASSERT_EQ_INT(nxe_jwx_encode(pool, &alg_s, NULL, &claims, &priv, &out),
+                  NGX_ERROR);
+    ASSERT_EQ_INT(nxe_jwx_encode(pool, &alg_s, NULL, &claims, &pub, &out),
+                  NGX_ERROR);
+    ASSERT_EQ_INT(nxe_jwx_encode(pool, &alg_s, NULL, &claims, &preceded, &out),
+                  NGX_ERROR);
+    ASSERT(out.data == NULL && out.len == 0);
+
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+#endif
+
+TEST(jwe_null_args_error){
+    ngx_str_t tok = ngx_string("a.b.c.d.e");
+    ngx_str_t no_data = { 4, NULL };
+    ngx_str_t empty = { 0, NULL };
+    ngx_str_t out;
+    nxe_jwx_token_t *jwt;
+    nxe_jwx_jwks_t *ks;
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+
+    ASSERT(pkey != NULL);
+    ks = jwe_rsa_keyset(pool, pkey, NULL);
+    ASSERT(ks != NULL);
+
+    ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(NULL, ks, pool, &out), NGX_ERROR);
+    ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, NULL, pool, &out), NGX_ERROR);
+    ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, NULL, &out), NGX_ERROR);
+    ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, NULL), NGX_ERROR);
+    ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&no_data, ks, pool, &out), NGX_ERROR);
+
+    ASSERT_EQ_INT(nxe_jwx_jwe_decode(NULL, ks, pool, &jwt, NULL), NGX_ERROR);
+    ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, NULL, pool, &jwt, NULL), NGX_ERROR);
+    ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, NULL, &jwt, NULL), NGX_ERROR);
+    ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, pool, NULL, NULL), NGX_ERROR);
+    ASSERT_EQ_INT(nxe_jwx_jwe_decode(&no_data, ks, pool, &jwt, NULL),
+                  NGX_ERROR);
+
+    /* an empty token is malformed input, not a caller error */
+    ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&empty, ks, pool, &out), NGX_DECLINED);
+    ASSERT_EQ_INT(nxe_jwx_jwe_decode(&empty, ks, pool, &jwt, NULL),
+                  NGX_DECLINED);
+
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
 TEST(encode_null_args_rejected){
     ngx_str_t alg_s = ngx_string("HS256");
     ngx_str_t key = ngx_string("0123456789abcdef0123456789abcdef");
@@ -7061,6 +7210,13 @@ main(void)
     RUN(encode_claims_invalid_json_rejected);
     RUN(encode_oversized_header_rejected);
     RUN(encode_oversized_token_rejected);
+    RUN(encode_rsa_modulus_below_min_rejected);
+    RUN(encode_rsa_long_exponent_rejected);
+#if (NXE_JWX_HAVE_HMAC)
+    RUN(encode_hmac_key_length);
+    RUN(encode_hmac_pem_key_rejected);
+#endif
+    RUN(jwe_null_args_error);
     RUN(encode_null_args_rejected);
 
     RUN(jwks_sig_excludes_jwe_alg);
