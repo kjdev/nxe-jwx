@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **BREAKING**: Refuse to sign in `nxe_jwx_encode()` with an RSA key whose
+  modulus is outside `[NXE_JWX_MIN_RSA_BITS, NXE_JWX_MAX_RSA_BITS]`, or
+  whose public exponent is not an odd value of at least 3 smaller than the
+  modulus, or is longer than 64 bits (`NXE_JWX_MAX_RSA_EXPONENT_BITS`)
+  - Keysets reject the public half of such a key, so the token could not
+    be verified
+- **BREAKING**: Refuse `HS256` / `HS384` / `HS512` secrets in
+  `nxe_jwx_encode()` that are shorter than 32 / 48 / 64 bytes or contain
+  `-----BEGIN`
+  - RFC 7518 requires a secret at least as long as the hash output
+  - Signing with a PEM public key as the secret lets anyone holding that
+    key forge tokens
+- **BREAKING**: Return `NGX_ERROR` instead of `NGX_DECLINED` from
+  `nxe_jwx_jwe_decrypt()` / `nxe_jwx_jwe_decode()` when a required
+  argument is `NULL`, and for a token with a length but no data
+  - The `plaintext` argument of `nxe_jwx_jwe_decode()` remains optional
 - **BREAKING**: Reject keyval RSA public keys whose modulus is outside
   `[NXE_JWX_MIN_RSA_BITS, NXE_JWX_MAX_RSA_BITS]`, as for JWKS keys
   - Keyval documents with smaller keys (e.g. 1024 bit) no longer load
