@@ -256,6 +256,19 @@ shares its algorithm table and ECDSA `R||S` ↔ DER conversion:
   not an oracle: every error (unknown/forbidden `alg`, non-object
   `claims`, key mismatch, crypto failure) collapses to `NGX_ERROR`.
 
+## Logging
+
+`alg`, `kid`, `crv` and `kty` values taken from a token or a key document
+are escaped before they are logged.
+
+- Printable ASCII is kept as is, except `"` and `\`.  Every other byte is
+  written as `\xHH`, so a value cannot forge log lines and a non-ASCII
+  `kid` appears as its escaped bytes.
+- Only the first 64 bytes are logged, followed by `...` if any were
+  dropped.
+- `nxe_jwx_token_alg()` / `nxe_jwx_token_kid()` return the raw values;
+  escape them before logging them yourself.
+
 ## Known limitations
 
 - JWT header / payload claim strings (e.g. `sub`, `email`) survive
