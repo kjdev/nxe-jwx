@@ -21,6 +21,7 @@
 #include <nxe_json.h>
 
 #include "nxe_jwx.h"
+#include "nxe_jwx_internal.h"
 
 #include "test_crypto.h"
 
@@ -6920,6 +6921,94 @@ TEST(jwks_keyval_rsa_invalid_exponent_rejected){
 }
 
 
+/* === log values === */
+
+TEST(log_value_escapes_unsafe_bytes){
+    u_char buf[NXE_JWX_LOG_VALUE_SIZE];
+    ngx_str_t in = ngx_string("a ~\r\n\0\x1f\x7f\x80\xe2\x80\xa8\xff\"\\");
+    ngx_str_t out = nxe_jwx_log_value(buf, &in);
+
+    (void) pool;
+    ASSERT_STR_EQ(&out, "a ~\\x0D\\x0A\\x00\\x1F\\x7F\\x80"
+                  "\\xE2\\x80\\xA8\\xFF\\x22\\x5C");
+    return 0;
+}
+
+
+TEST(log_value_truncates_long_input){
+    u_char buf[NXE_JWX_LOG_VALUE_SIZE];
+    u_char data[NXE_JWX_LOG_VALUE_MAX + 1];
+    ngx_str_t in, out;
+
+    (void) pool;
+    memset(data, 0x01, sizeof(data));
+    in.data = data;
+
+    in.len = NXE_JWX_LOG_VALUE_MAX;
+    out = nxe_jwx_log_value(buf, &in);
+    ASSERT_EQ_INT(out.len, NXE_JWX_LOG_VALUE_MAX * 4);
+
+    in.len = NXE_JWX_LOG_VALUE_MAX + 1;
+    out = nxe_jwx_log_value(buf, &in);
+    ASSERT_EQ_INT(out.len, NXE_JWX_LOG_VALUE_SIZE);
+    ASSERT(memcmp(out.data + out.len - 3, "...", 3) == 0);
+    return 0;
+}
+
+
+TEST(log_value_empty){
+    u_char buf[NXE_JWX_LOG_VALUE_SIZE];
+    ngx_str_t in = ngx_null_string;
+    ngx_str_t out = nxe_jwx_log_value(buf, &in);
+
+    (void) pool;
+    ASSERT_EQ_INT(out.len, 0);
+    return 0;
+}
+
+
+/*
+ * The verbose test log cannot format %V, so these only drive the escaping
+ * through real call sites (for ASan) and check the outcome.
+ */
+#define LONG_LOG_VALUE                                                        \
+        "\\r\\n0123456789012345678901234567890123456789012345678901234567890123"
+
+
+TEST(log_value_jws_hostile_alg){
+    EVP_PKEY *pkey;
+    ngx_str_t jwk, doc, jwt;
+    nxe_jwx_jwks_t *jwks;
+    nxe_jwx_token_t *t;
+    static const u_char fake[] = "AAAA";
+
+    pkey = test_gen_rsa(2048);
+    ASSERT(pkey != NULL);
+    jwk = test_jwk_rsa(pkey, "k1", "RS256", pool);
+    doc = test_jwks_build(&jwk, 1, pool);
+    jwks = nxe_jwx_jwks_parse(&doc, pool);
+    ASSERT(jwks != NULL);
+
+    jwt = test_jwt_build("{\"alg\":\"" LONG_LOG_VALUE "\"}",
+                         "{\"sub\":\"alice\"}",
+                         fake, sizeof(fake) - 1, pool);
+    t = nxe_jwx_decode(&jwt, pool);
+    ASSERT(t != NULL);
+    ASSERT_EQ_INT(nxe_jwx_jws_verify(t, jwks, pool), NGX_DECLINED);
+
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
+TEST(log_value_keyval_hostile_kid){
+    ngx_str_t doc = ngx_string("{\"" LONG_LOG_VALUE "\":\"not a PEM\"}");
+
+    ASSERT(nxe_jwx_jwks_parse_keyval(&doc, pool) == NULL);
+    return 0;
+}
+
+
 /* === main === */
 
 int
@@ -6929,6 +7018,13 @@ main(void)
 
     log.log_level = (getenv("NXE_JWX_TEST_VERBOSE") != NULL)
         ? NGX_LOG_DEBUG : NGX_LOG_STDERR;
+
+    /* log values */
+    RUN(log_value_escapes_unsafe_bytes);
+    RUN(log_value_truncates_long_input);
+    RUN(log_value_empty);
+    RUN(log_value_jws_hostile_alg);
+    RUN(log_value_keyval_hostile_kid);
 
     /* claims */
     RUN(claims_get_string_ok);
