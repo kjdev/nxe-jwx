@@ -198,8 +198,9 @@ verifier:
   The unwrapped CEK length must match `enc`.
 - All failures (malformed token, unsupported algorithm, no usable key,
   authentication failure) collapse to `NGX_DECLINED`.
-  `NGX_ERROR` is reserved for internal failures (allocation failure, or a
-  crypto primitive that could not run) in
+  `NGX_ERROR` is reserved for invalid arguments (a required argument is
+  `NULL`, or `token` has a length but no data) and for internal failures
+  (allocation failure, or a crypto primitive that could not run) in
   `nxe_jwx_jwe_decrypt` and for the intermediate-buffer allocation in
   `nxe_jwx_jwe_decode` (the plaintext is wiped first).
   `nxe_jwx_jwe_decode` reports a token-build failure (including
@@ -242,6 +243,13 @@ shares its algorithm table and ECDSA `R||S` ↔ DER conversion:
   or an unencrypted PEM-encoded **private** key for the asymmetric
   families. The key type must match the requested algorithm (and curve,
   for `ES*`); an RSA-PSS key is accepted only for `PS*`.
+- RSA keys must have a modulus within `[NXE_JWX_MIN_RSA_BITS,
+  NXE_JWX_MAX_RSA_BITS]`, the range accepted for verification, and a
+  public exponent that verification accepts: an odd value of at least 3,
+  smaller than the modulus and no longer than
+  `NXE_JWX_MAX_RSA_EXPONENT_BITS` (64 bits).
+- `HS*` secrets must be at least as long as the hash output (32 / 48 / 64
+  bytes, RFC 7518 §3.2) and must not contain a PEM marker (`-----BEGIN`).
 - `out` is pool-allocated and NUL-terminated
   (`out->data[out->len] == '\0'`), matching the token-string contract.
 - Because issuing is performed by the operator's own code, failure is
