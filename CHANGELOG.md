@@ -7,8 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Add the `nxe_jwx_version` and `NXE_JWX_VERSION` macros so consumers
+  can require a minimum version at compile time
+
 ### Changed
 
+- **BREAKING**: Require nxe-json 0.6.0 or later; building against an
+  older version fails with `#error`
+  - Update the nxe-json submodule together with nxe-jwx
 - **BREAKING**: Refuse to sign in `nxe_jwx_encode()` with an RSA key whose
   modulus is outside `[NXE_JWX_MIN_RSA_BITS, NXE_JWX_MAX_RSA_BITS]`, or
   whose public exponent is not an odd value of at least 3 smaller than the
