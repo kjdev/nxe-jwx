@@ -31,6 +31,24 @@
 #include <nxe_json.h>
 
 
+#if !defined(nxe_json_version) || nxe_json_version < 6000
+#error "nxe-jwx requires nxe-json 0.6.0 or later"
+#endif
+
+
+/*
+ * Release version, for compile-time checks by consumers:
+ *
+ *   #if !defined(nxe_jwx_version) || nxe_jwx_version < <required>
+ *   #error "nxe-jwx is too old"
+ *   #endif
+ *
+ * nxe_jwx_version is major * 1000000 + minor * 1000 + patch.
+ */
+#define nxe_jwx_version  6000
+#define NXE_JWX_VERSION  "0.6.0"
+
+
 /* === DoS / size limits === */
 /*
  * These values are shared across all upstream modules (nginx-auth-gate,
