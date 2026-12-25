@@ -62,6 +62,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Escape and truncate `alg`, `kid`, `crv` and `kty` values before logging
+  them
+  - A token or key document containing line breaks could forge log lines
+  - Bytes outside printable ASCII, `"` and `\` are written as `\xHH`, and
+    only the first 64 bytes are logged, followed by `...` if any were
+    dropped
+  - The `kid` in keyval warnings is now quoted
 - Reject RSA-PSS keys for `RS256` / `RS384` / `RS512` in
   `nxe_jwx_encode()`, which produced a PSS signature under an `RS*` header
 - Reject encrypted PEM private keys in `nxe_jwx_encode()` instead of
