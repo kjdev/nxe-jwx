@@ -749,8 +749,10 @@ nxe_jwx_jwe_decrypt(const ngx_str_t *token, const nxe_jwx_jwks_t *keys,
     ngx_int_t rc;
     ngx_str_t in;
 
-    if (token == NULL || keys == NULL || pool == NULL || plaintext == NULL) {
-        return NGX_DECLINED;
+    if (token == NULL || (token->data == NULL && token->len > 0)
+        || keys == NULL || pool == NULL || plaintext == NULL)
+    {
+        return NGX_ERROR;
     }
 
     /* token and plaintext may alias: read the input before clearing */
@@ -831,7 +833,7 @@ nxe_jwx_jwe_decode(const ngx_str_t *token, const nxe_jwx_jwks_t *keys,
     ngx_str_t in;
 
     if (out == NULL || token == NULL) {
-        return NGX_DECLINED;
+        return NGX_ERROR;
     }
     *out = NULL;
 

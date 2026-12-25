@@ -824,7 +824,7 @@ nxe_jwx_rsa_exponent_ok(const BIGNUM *e, const BIGNUM *n)
 }
 
 
-static ngx_flag_t
+ngx_flag_t
 nxe_jwx_rsa_pkey_exponent_ok(EVP_PKEY *pkey)
 {
     ngx_flag_t ok = 0;

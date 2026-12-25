@@ -56,9 +56,11 @@
  *                 (oracle-resistant).  This library logs the reason
  *                 at NGX_LOG_DEBUG, but nxe-json logs a header that
  *                 fails to parse or exceeds its limits at NGX_LOG_ERR.
- *   NGX_ERROR     internal failure while decrypting: allocation failure,
- *                 or a crypto primitive (cipher context, HMAC, random
- *                 CEK fallback) that could not run
+ *   NGX_ERROR     token, keys, pool or plaintext is NULL, or token has a
+ *                 non-zero length and no data; or an internal failure
+ *                 while decrypting: allocation failure, or a crypto
+ *                 primitive (cipher context, HMAC, random CEK fallback)
+ *                 that could not run
  *
  * The plaintext is not wiped on success; the caller owns it.
  *
@@ -80,14 +82,14 @@ ngx_int_t nxe_jwx_jwe_decrypt(const ngx_str_t *token,
  * When "plaintext" is not NULL it receives the decrypted bytes
  * (pool-allocated); otherwise they are wiped.
  *
- * Return values are those of nxe_jwx_jwe_decrypt(), and the same caveat
- * applies: the claims are not sender-authenticated.  A plaintext that is
- * not a JSON object yields NGX_DECLINED, and nxe-json may log its parse
- * failure at NGX_LOG_ERR.  Failing to allocate the
- * intermediate buffer after decryption wipes the plaintext and yields
- * NGX_ERROR, whereas a failure reported by the token builder (including
- * its own allocation failure) is NGX_DECLINED, as it does not report
- * its cause.
+ * Return values are those of nxe_jwx_jwe_decrypt() ("out" must not be
+ * NULL either; "plaintext" may be), and the same caveat applies: the
+ * claims are not sender-authenticated.  A plaintext that is not a JSON
+ * object yields NGX_DECLINED, and nxe-json may log its parse failure at
+ * NGX_LOG_ERR.  Failing to allocate the intermediate buffer after
+ * decryption wipes the plaintext and yields NGX_ERROR, whereas a failure
+ * reported by the token builder (including its own allocation failure)
+ * is NGX_DECLINED, as it does not report its cause.
  *
  * A nested JWT (cty "JWT" or "application/jwt", compared case-
  * insensitively) is rejected here with NGX_DECLINED, even when its

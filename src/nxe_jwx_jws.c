@@ -962,6 +962,27 @@ out:
 
 #if (NXE_JWX_HAVE_HMAC)
 /*
+ * PEM text can be preceded by other lines, so the marker is searched for
+ * anywhere in the key.
+ */
+static ngx_flag_t
+nxe_jwx_is_pem(const ngx_str_t *key)
+{
+    static const char marker[] = "-----BEGIN";
+    size_t n = sizeof(marker) - 1;
+    size_t i;
+
+    for (i = 0; i + n <= key->len; i++) {
+        if (ngx_memcmp(key->data + i, marker, n) == 0) {
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
+
+/*
  * HMAC-sign `signing_input` into a pool buffer.  No constant-time
  * handling is needed on the issuing side; the transient MAC buffer is
  * cleansed before returning.
@@ -979,6 +1000,21 @@ nxe_jwx_hmac_sign(const ngx_str_t *secret, const char *digest_name,
 
     md = EVP_get_digestbyname(digest_name);
     if (md == NULL) {
+        return NGX_ERROR;
+    }
+
+    /* A public key in PEM form is not secret: anyone could forge the MAC. */
+    if (nxe_jwx_is_pem(secret)) {
+        ngx_log_error(NGX_LOG_ERR, nxe_jwx_log(pool), 0,
+                      "nxe_jwx: encode HMAC key is PEM text");
+        return NGX_ERROR;
+    }
+
+    /* RFC 7518 3.2: at least as long as the hash output */
+    if (secret->len < (size_t) EVP_MD_size(md)) {
+        ngx_log_error(NGX_LOG_ERR, nxe_jwx_log(pool), 0,
+                      "nxe_jwx: encode HMAC key is shorter than %ui bytes",
+                      (ngx_uint_t) EVP_MD_size(md));
         return NGX_ERROR;
     }
 
@@ -1301,6 +1337,27 @@ nxe_jwx_encode(ngx_pool_t *pool, const ngx_str_t *alg, const ngx_str_t *kid,
     case NXE_JWX_ALG_FAMILY_EDDSA:
         pkey = nxe_jwx_load_pem_privkey(key);
         if (pkey == NULL || !nxe_jwx_privkey_compatible(pkey, a)) {
+            goto out;
+        }
+        /* a keyset would refuse the public half, so nothing could verify */
+        if (a->family != NXE_JWX_ALG_FAMILY_EDDSA
+            && (EVP_PKEY_bits(pkey) < NXE_JWX_MIN_RSA_BITS
+                || EVP_PKEY_bits(pkey) > NXE_JWX_MAX_RSA_BITS))
+        {
+            ngx_log_error(NGX_LOG_ERR, log, 0,
+                          "nxe_jwx: encode RSA key has %d bits, "
+                          "outside [%ui, %ui]", EVP_PKEY_bits(pkey),
+                          (ngx_uint_t) NXE_JWX_MIN_RSA_BITS,
+                          (ngx_uint_t) NXE_JWX_MAX_RSA_BITS);
+            goto out;
+        }
+        if (a->family != NXE_JWX_ALG_FAMILY_EDDSA
+            && !nxe_jwx_rsa_pkey_exponent_ok(pkey))
+        {
+            ngx_log_error(NGX_LOG_ERR, log, 0,
+                          "nxe_jwx: encode RSA key has an invalid public "
+                          "exponent");
+            ERR_clear_error();
             goto out;
         }
         if (nxe_jwx_evp_sign(pkey, a->digest, &signing_input,

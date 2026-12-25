@@ -179,6 +179,12 @@ ngx_int_t nxe_jwx_jwks_verify_raw_by_kid(const nxe_jwx_jwks_t *jwks,
  *   key     HMAC secret bytes for HS*, or an unencrypted PEM-encoded
  *           PRIVATE key for the asymmetric families.  RS* requires a
  *           plain RSA key; an RSA-PSS key is accepted only for PS*.
+ *           An RSA modulus must be within [NXE_JWX_MIN_RSA_BITS,
+ *           NXE_JWX_MAX_RSA_BITS], and the public exponent must be an
+ *           odd value of at least 3, smaller than the modulus and no
+ *           longer than NXE_JWX_MAX_RSA_EXPONENT_BITS.  An HMAC secret
+ *           must be at least as long as the hash output (32/48/64
+ *           bytes) and must not contain a PEM marker ("-----BEGIN").
  *   out     receives the compact JWS, pool-allocated and NUL-terminated
  *           (out->data[out->len] == '\0', matching the token-string
  *           contract).
@@ -190,8 +196,9 @@ ngx_int_t nxe_jwx_jwks_verify_raw_by_kid(const nxe_jwx_jwks_t *jwks,
  *   NGX_OK     `out` holds the signed token.
  *   NGX_ERROR  NULL or empty required argument (pool, alg, claims, key,
  *              out), alg / key without data, unknown/forbidden alg,
- *              key/claims format error, key that does not match the alg,
- *              or any crypto/allocation failure.
+ *              key/claims format error, key that does not match the alg
+ *              or is refused by the rules above, or any crypto/allocation
+ *              failure.
  *
  * Unlike the verify side there is no NGX_DECLINED: issuing is performed
  * by the operator's own code, so failure modes are not an oracle and

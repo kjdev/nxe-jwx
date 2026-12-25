@@ -122,6 +122,8 @@ ngx_uint_t            nxe_jwx_jwks_size_internal(const nxe_jwx_jwks_t *jwks);
  * keyset and the decryptor accepts no other.
  */
 ngx_flag_t            nxe_jwx_jwks_for_enc(const nxe_jwx_jwks_t *jwks);
+/* 1 when the public exponent of the RSA key is one a keyset accepts */
+ngx_flag_t            nxe_jwx_rsa_pkey_exponent_ok(EVP_PKEY *pkey);
 struct nxe_jwx_key_s *nxe_jwx_jwks_key_at(const nxe_jwx_jwks_t *jwks,
     ngx_uint_t i);
 
