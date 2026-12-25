@@ -7009,6 +7009,38 @@ TEST(log_value_keyval_hostile_kid){
 }
 
 
+/* === version === */
+
+TEST(version_matches_changelog){
+    FILE *fp;
+    char line[256], version[32], number_as_string[32];
+    int found = 0;
+
+    /* relative to tests/, where the Makefile runs the binary */
+    fp = fopen("../CHANGELOG.md", "r");
+    ASSERT(fp != NULL);
+
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        /* the digit class skips the "[Unreleased]" heading */
+        if (sscanf(line, "## [%31[0-9.]]", version) == 1) {
+            found = 1;
+            break;
+        }
+    }
+    fclose(fp);
+
+    ASSERT(found);
+    ASSERT(strcmp(version, NXE_JWX_VERSION) == 0);
+
+    snprintf(number_as_string, sizeof(number_as_string), "%d.%d.%d",
+             nxe_jwx_version / 1000000,
+             nxe_jwx_version / 1000 % 1000,
+             nxe_jwx_version % 1000);
+    ASSERT(strcmp(number_as_string, NXE_JWX_VERSION) == 0);
+    return 0;
+}
+
+
 /* === main === */
 
 int
@@ -7328,6 +7360,9 @@ main(void)
     RUN(jwks_enc_oct_requires_jwe_alg);
     RUN(jwe_invalid_token_kid_declined);
 #endif
+
+    /* version */
+    RUN(version_matches_changelog);
 
     printf("\n%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
