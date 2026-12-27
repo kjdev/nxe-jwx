@@ -70,6 +70,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Clear the output arguments of `nxe_jwx_jwe_decrypt()`,
+  `nxe_jwx_jwe_decode()` and `nxe_jwx_encode()` on argument errors, so no
+  value from an earlier call is left in them
 - Stop JSON parse failures from writing fragments of the input,
   including key material, to the error log
   - Token headers, payloads and decrypted JWE content that fail to parse
