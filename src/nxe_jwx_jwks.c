@@ -1674,10 +1674,12 @@ nxe_jwx_jwks_parse_doc(const ngx_str_t *jwks_json, ngx_pool_t *pool,
 
     input.data = jwks_json->data;
     input.len = jwks_json->len;
-    root = nxe_json_parse_untrusted(&input, pool);
+    /* No pool: nxe-json would log fragments of the key material. */
+    root = nxe_json_parse_untrusted(&input, NULL);
     if (root == NULL) {
         ngx_log_error(NGX_LOG_ERR, log, 0,
-                      "nxe_jwx: failed to parse JWKS as JSON");
+                      "nxe_jwx: failed to parse JWKS as JSON "
+                      "within nxe-json limits");
         return NULL;
     }
     if (nxe_json_type(root) != NXE_JSON_OBJECT) {
@@ -1927,13 +1929,18 @@ nxe_jwx_jwks_parse_keyval(const ngx_str_t *keyval_json, ngx_pool_t *pool)
 
     input.data = keyval_json->data;
     input.len = keyval_json->len;
-    root = nxe_json_parse_untrusted(&input, pool);
-    if (root == NULL || nxe_json_type(root) != NXE_JSON_OBJECT) {
+    /* No pool: nxe-json would log fragments of the key material. */
+    root = nxe_json_parse_untrusted(&input, NULL);
+    if (root == NULL) {
+        ngx_log_error(NGX_LOG_ERR, log, 0,
+                      "nxe_jwx: failed to parse keyval as JSON "
+                      "within nxe-json limits");
+        return NULL;
+    }
+    if (nxe_json_type(root) != NXE_JSON_OBJECT) {
         ngx_log_error(NGX_LOG_ERR, log, 0,
                       "nxe_jwx: keyval root is not object");
-        if (root != NULL) {
-            nxe_json_free(root);
-        }
+        nxe_json_free(root);
         return NULL;
     }
 

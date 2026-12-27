@@ -53,9 +53,9 @@
  *   NGX_DECLINED  malformed token, unsupported algorithm, no usable
  *                 key, or authentication failure.  These are
  *                 indistinguishable to the caller by design
- *                 (oracle-resistant).  This library logs the reason
- *                 at NGX_LOG_DEBUG, but nxe-json logs a header that
- *                 fails to parse or exceeds its limits at NGX_LOG_ERR.
+ *                 (oracle-resistant).  Reasons, where logged, are at
+ *                 NGX_LOG_DEBUG, except the RSA trial limit
+ *                 (NGX_LOG_INFO).
  *   NGX_ERROR     token, keys, pool or plaintext is NULL, or token has a
  *                 non-zero length and no data; or an internal failure
  *                 while decrypting: allocation failure, or a crypto
@@ -85,11 +85,13 @@ ngx_int_t nxe_jwx_jwe_decrypt(const ngx_str_t *token,
  * Return values are those of nxe_jwx_jwe_decrypt() ("out" must not be
  * NULL either; "plaintext" may be), and the same caveat applies: the
  * claims are not sender-authenticated.  A plaintext that is not a JSON
- * object yields NGX_DECLINED, and nxe-json may log its parse failure at
- * NGX_LOG_ERR.  Failing to allocate the intermediate buffer after
- * decryption wipes the plaintext and yields NGX_ERROR, whereas a failure
- * reported by the token builder (including its own allocation failure)
- * is NGX_DECLINED, as it does not report its cause.
+ * object yields NGX_DECLINED; a parse failure, including exceeding
+ * nxe-json's limits, is logged at NGX_LOG_DEBUG, while an empty
+ * plaintext and valid JSON of another type are logged at NGX_LOG_ERR.
+ * Failing to allocate the intermediate buffer after decryption wipes
+ * the plaintext and yields NGX_ERROR, whereas a failure reported by the
+ * token builder (including its own allocation failure) is NGX_DECLINED,
+ * as it does not report its cause.
  *
  * A nested JWT (cty "JWT" or "application/jwt", compared case-
  * insensitively) is rejected here with NGX_DECLINED, even when its

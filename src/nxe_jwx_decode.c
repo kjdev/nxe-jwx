@@ -195,10 +195,15 @@ nxe_jwx_parse_json_object(ngx_str_t *raw, ngx_pool_t *pool, const char *what)
 
     log = nxe_jwx_log(pool);
 
-    json = nxe_json_parse_untrusted(raw, pool);
+    /*
+     * No pool: nxe-json would log at NGX_LOG_ERR, quoting bytes of the
+     * input, for data an unauthenticated client controls.
+     */
+    json = nxe_json_parse_untrusted(raw, NULL);
     if (json == NULL) {
-        ngx_log_error(NGX_LOG_ERR, log, 0,
-                      "nxe_jwx: failed to parse %s as JSON", what);
+        ngx_log_error(NGX_LOG_DEBUG, log, 0,
+                      "nxe_jwx: failed to parse %s as JSON "
+                      "within nxe-json limits", what);
         return NULL;
     }
 

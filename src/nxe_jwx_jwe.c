@@ -208,11 +208,16 @@ jwe_parse(const ngx_str_t *token, ngx_pool_t *pool, jwe_token_t *jt)
         return rc;
     }
 
-    hdr = nxe_json_parse_untrusted(&hdr_raw, pool);
-    if (hdr == NULL || nxe_json_type(hdr) != NXE_JSON_OBJECT) {
-        if (hdr != NULL) {
-            nxe_json_free(hdr);
-        }
+    /* No pool: keeps nxe-json from logging the input. */
+    hdr = nxe_json_parse_untrusted(&hdr_raw, NULL);
+    if (hdr == NULL) {
+        ngx_log_error(NGX_LOG_DEBUG, log, 0,
+                      "nxe_jwx: jwe: failed to parse JWE header as JSON "
+                      "within nxe-json limits");
+        return NGX_DECLINED;
+    }
+    if (nxe_json_type(hdr) != NXE_JSON_OBJECT) {
+        nxe_json_free(hdr);
         return NGX_DECLINED;
     }
 

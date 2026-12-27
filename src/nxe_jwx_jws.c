@@ -1121,7 +1121,7 @@ nxe_jwx_privkey_compatible(EVP_PKEY *pkey, const nxe_jwx_alg_t *alg)
  * broken token.
  */
 static ngx_int_t
-nxe_jwx_validate_claims_object(const ngx_str_t *claims, ngx_pool_t *pool)
+nxe_jwx_validate_claims_object(const ngx_str_t *claims)
 {
     nxe_json_t *json;
     ngx_str_t input;
@@ -1129,7 +1129,8 @@ nxe_jwx_validate_claims_object(const ngx_str_t *claims, ngx_pool_t *pool)
     input.data = claims->data;
     input.len = claims->len;
 
-    json = nxe_json_parse_untrusted(&input, pool);
+    /* No pool: nxe-json would log fragments of the claims. */
+    json = nxe_json_parse_untrusted(&input, NULL);
     if (json == NULL) {
         return NGX_ERROR;
     }
@@ -1265,9 +1266,10 @@ nxe_jwx_encode(ngx_pool_t *pool, const ngx_str_t *alg, const ngx_str_t *kid,
         return NGX_ERROR;
     }
 
-    if (nxe_jwx_validate_claims_object(claims, pool) != NGX_OK) {
+    if (nxe_jwx_validate_claims_object(claims) != NGX_OK) {
         ngx_log_error(NGX_LOG_ERR, log, 0,
-                      "nxe_jwx: encode claims are not a JSON object");
+                      "nxe_jwx: encode claims are not a JSON object "
+                      "within nxe-json limits");
         return NGX_ERROR;
     }
 
