@@ -7009,6 +7009,223 @@ TEST(log_value_keyval_hostile_kid){
 }
 
 
+/* === JSON parse failure logs === */
+
+#define LOG_MARKER  "s3cr3tMARKER"
+
+/* truncated inside a string: jansson quotes the input in its error text */
+#define BROKEN_JSON  "{\"k\":\"" LOG_MARKER
+
+/* exceeds NXE_JSON_MAX_DEPTH: rejected after a successful parse */
+#define DEEP_JSON  "{\"a\":[[[[[[[[[[[[1]]]]]]]]]]]]}"
+
+
+typedef struct {
+    ngx_log_t   log;
+    ngx_pool_t *pool;
+    char        text[4096];
+} log_capture_t;
+
+
+static int
+log_capture_start(log_capture_t *c)
+{
+    memset(c, 0, sizeof(*c));
+    c->log.log_level = NGX_LOG_DEBUG;
+    c->log.stream = tmpfile();
+    if (c->log.stream == NULL) {
+        return -1;
+    }
+    c->pool = ngx_create_pool(0, &c->log);
+    return c->pool != NULL ? 0 : -1;
+}
+
+
+/* Read back what was logged and release the pool. */
+static void
+log_capture_stop(log_capture_t *c)
+{
+    size_t n;
+
+    ngx_destroy_pool(c->pool);
+    rewind(c->log.stream);
+    n = fread(c->text, 1, sizeof(c->text) - 1, c->log.stream);
+    c->text[n] = '\0';
+    fclose(c->log.stream);
+}
+
+
+static int
+log_capture_is_clean(const log_capture_t *c)
+{
+    return strstr(c->text, "nxe_json") == NULL
+           && strstr(c->text, LOG_MARKER) == NULL;
+}
+
+
+TEST(parse_log_decode){
+    static const struct {
+        const char *header;
+        const char *payload;
+        const char *expected;
+    } cases[] = {
+        { BROKEN_JSON,         "{}",        "failed to parse header"  },
+        { DEEP_JSON,           "{}",        "failed to parse header"  },
+        { "{\"alg\":\"RS256\"}", BROKEN_JSON, "failed to parse payload" },
+        { "{\"alg\":\"RS256\"}", DEEP_JSON,   "failed to parse payload" }
+    };
+    static const u_char sig[] = "AAAA";
+    log_capture_t c;
+    ngx_str_t jwt;
+    ngx_uint_t i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        jwt = test_jwt_build(cases[i].header, cases[i].payload,
+                             sig, sizeof(sig) - 1, pool);
+        ASSERT(log_capture_start(&c) == 0);
+        ASSERT(nxe_jwx_decode(&jwt, c.pool) == NULL);
+        log_capture_stop(&c);
+
+        ASSERT(log_capture_is_clean(&c));
+        ASSERT(strstr(c.text, cases[i].expected) != NULL);
+        ASSERT_EQ_INT(c.log.most_severe, NGX_LOG_DEBUG);
+    }
+    return 0;
+}
+
+
+TEST(parse_log_jwe_header){
+    static const char *bad[] = { BROKEN_JSON, DEEP_JSON };
+    EVP_PKEY *pkey;
+    log_capture_t c;
+    nxe_jwx_jwks_t *ks;
+    ngx_str_t tok, plain;
+    ngx_uint_t i;
+
+    pkey = test_gen_rsa(2048);
+    ASSERT(pkey != NULL);
+    ks = jwe_rsa_keyset(pool, pkey, "k1");
+    ASSERT(ks != NULL);
+
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        tok = jwe_fake(bad[i], pool);
+        ASSERT(tok.len > 0);
+
+        ASSERT(log_capture_start(&c) == 0);
+        ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, c.pool, &plain),
+                      NGX_DECLINED);
+        log_capture_stop(&c);
+
+        ASSERT(log_capture_is_clean(&c));
+        ASSERT(strstr(c.text, "failed to parse JWE header") != NULL);
+        ASSERT_EQ_INT(c.log.most_severe, NGX_LOG_DEBUG);
+    }
+
+    nxe_jwx_jwks_free(ks);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
+TEST(parse_log_jwe_plaintext){
+    static const char *bad[] = { BROKEN_JSON, DEEP_JSON };
+    EVP_PKEY *pkey;
+    log_capture_t c;
+    nxe_jwx_jwks_t *ks;
+    nxe_jwx_token_t *jwt;
+    ngx_str_t tok;
+    ngx_uint_t i;
+
+    pkey = test_gen_rsa(2048);
+    ASSERT(pkey != NULL);
+    ks = jwe_rsa_keyset(pool, pkey, "k1");
+    ASSERT(ks != NULL);
+
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        tok = test_jwe_build("RSA-OAEP", "A128GCM", NULL, NULL, 0, pkey,
+                             (const u_char *) bad[i], strlen(bad[i]), pool);
+        ASSERT(tok.len > 0);
+
+        ASSERT(log_capture_start(&c) == 0);
+        ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, c.pool, &jwt, NULL),
+                      NGX_DECLINED);
+        log_capture_stop(&c);
+
+        ASSERT(log_capture_is_clean(&c));
+        ASSERT(strstr(c.text, "failed to parse payload") != NULL);
+        ASSERT_EQ_INT(c.log.most_severe, NGX_LOG_DEBUG);
+    }
+
+    nxe_jwx_jwks_free(ks);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
+TEST(parse_log_key_documents){
+    static const char *bad[] = {
+        BROKEN_JSON, DEEP_JSON,
+        /* duplicate keys: jansson quotes the key name */
+        "{\"" LOG_MARKER "\":1,\"" LOG_MARKER "\":2}"
+    };
+    log_capture_t c;
+    ngx_str_t doc;
+    ngx_uint_t i;
+
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        doc.data = (u_char *) bad[i];
+        doc.len = strlen(bad[i]);
+
+        ASSERT(log_capture_start(&c) == 0);
+        ASSERT(nxe_jwx_jwks_parse(&doc, c.pool) == NULL);
+        log_capture_stop(&c);
+        ASSERT(log_capture_is_clean(&c));
+        ASSERT(strstr(c.text, "failed to parse JWKS") != NULL);
+        ASSERT_EQ_INT(c.log.most_severe, NGX_LOG_ERR);
+
+        ASSERT(log_capture_start(&c) == 0);
+        ASSERT(nxe_jwx_jwks_parse_enc(&doc, c.pool) == NULL);
+        log_capture_stop(&c);
+        ASSERT(log_capture_is_clean(&c));
+        ASSERT(strstr(c.text, "failed to parse JWKS") != NULL);
+        ASSERT_EQ_INT(c.log.most_severe, NGX_LOG_ERR);
+
+        ASSERT(log_capture_start(&c) == 0);
+        ASSERT(nxe_jwx_jwks_parse_keyval(&doc, c.pool) == NULL);
+        log_capture_stop(&c);
+        ASSERT(log_capture_is_clean(&c));
+        ASSERT(strstr(c.text, "failed to parse keyval") != NULL);
+        ASSERT_EQ_INT(c.log.most_severe, NGX_LOG_ERR);
+    }
+    return 0;
+}
+
+
+TEST(parse_log_encode_claims){
+    static const char *bad[] = { BROKEN_JSON, DEEP_JSON };
+    ngx_str_t alg = ngx_string("RS256");
+    ngx_str_t key = ngx_string("unused");
+    log_capture_t c;
+    ngx_str_t claims, out;
+    ngx_uint_t i;
+
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        claims.data = (u_char *) bad[i];
+        claims.len = strlen(bad[i]);
+
+        ASSERT(log_capture_start(&c) == 0);
+        ASSERT_EQ_INT(nxe_jwx_encode(c.pool, &alg, NULL, &claims, &key, &out),
+                      NGX_ERROR);
+        log_capture_stop(&c);
+
+        ASSERT(log_capture_is_clean(&c));
+        ASSERT(strstr(c.text, "claims are not a JSON object") != NULL);
+        ASSERT_EQ_INT(c.log.most_severe, NGX_LOG_ERR);
+    }
+    return 0;
+}
+
+
 /* === version === */
 
 TEST(version_matches_changelog){
@@ -7046,7 +7263,7 @@ TEST(version_matches_changelog){
 int
 main(void)
 {
-    ngx_log_t log;
+    ngx_log_t log = { 0 };
 
     log.log_level = (getenv("NXE_JWX_TEST_VERBOSE") != NULL)
         ? NGX_LOG_DEBUG : NGX_LOG_STDERR;
@@ -7360,6 +7577,13 @@ main(void)
     RUN(jwks_enc_oct_requires_jwe_alg);
     RUN(jwe_invalid_token_kid_declined);
 #endif
+
+    /* JSON parse failure logs */
+    RUN(parse_log_decode);
+    RUN(parse_log_jwe_header);
+    RUN(parse_log_jwe_plaintext);
+    RUN(parse_log_key_documents);
+    RUN(parse_log_encode_claims);
 
     /* version */
     RUN(version_matches_changelog);

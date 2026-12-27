@@ -77,6 +77,8 @@ typedef struct ngx_pool_large_s ngx_pool_large_t;
 
 struct ngx_log_s {
     ngx_uint_t  log_level;
+    FILE       *stream;          /* NULL means stderr */
+    ngx_uint_t  most_severe;     /* smallest level written; 0 if none */
 };
 
 #define ngx_log_error(level, log, err, ...)                                  \
@@ -85,9 +87,15 @@ struct ngx_log_s {
             if ((log) != NULL                                                \
                 && (ngx_uint_t) (level) <= (log)->log_level)                 \
             {                                                                \
-                fprintf(stderr, "[nxe_jwx_stub] ");                          \
-                fprintf(stderr, __VA_ARGS__);                                \
-                fprintf(stderr, "\n");                                       \
+                FILE *_f = (log)->stream != NULL ? (log)->stream : stderr;   \
+                if ((log)->most_severe == 0                                  \
+                    || (ngx_uint_t) (level) < (log)->most_severe)            \
+                {                                                            \
+                    (log)->most_severe = (level);                            \
+                }                                                            \
+                fprintf(_f, "[nxe_jwx_stub] ");                              \
+                fprintf(_f, __VA_ARGS__);                                    \
+                fprintf(_f, "\n");                                           \
             }                                                                \
         } while (0)
 
