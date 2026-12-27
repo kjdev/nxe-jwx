@@ -59,8 +59,12 @@
  *   NGX_ERROR     token, keys, pool or plaintext is NULL, or token has a
  *                 non-zero length and no data; or an internal failure
  *                 while decrypting: allocation failure, or a crypto
- *                 primitive (cipher context, HMAC, random CEK fallback)
- *                 that could not run
+ *                 primitive (cipher context, HMAC, RSA-OAEP setup, random
+ *                 CEK fallback) that could not run.  RSA-OAEP setup also
+ *                 fails when the OpenSSL provider refuses the padding or
+ *                 digest.  One exception: an allocation failure while
+ *                 parsing the header JSON is NGX_DECLINED, as the parser
+ *                 does not report its cause.
  *
  * On any return value other than NGX_OK, *plaintext is empty whenever
  * "plaintext" is not NULL.

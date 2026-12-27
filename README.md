@@ -217,6 +217,8 @@ verifier:
   (allocation failure, or a crypto primitive that could not run) in
   `nxe_jwx_jwe_decrypt` and for the intermediate-buffer allocation in
   `nxe_jwx_jwe_decode` (the plaintext is wiped first).
+  An allocation failure while parsing the header JSON is reported as
+  `NGX_DECLINED`.
   `nxe_jwx_jwe_decode` reports a token-build failure (including
   allocation failure inside `nxe_jwx_decode`) as `NGX_DECLINED`.
 - The decryption and verification keysets are not interchangeable:
