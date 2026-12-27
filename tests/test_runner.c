@@ -5704,6 +5704,63 @@ TEST(verify_raw_by_kid_tampered){
     return 0;
 }
 
+TEST(verify_raw_rsa_pss_key_rs_alg_declined){
+    static const char *const digests[] = { "SHA256", "SHA384", "SHA512" };
+    static const char *const rs[] = { "RS256", "RS384", "RS512" };
+    static const char *const ps[] = { "PS256", "PS384", "PS512" };
+    EVP_PKEY *pkey = test_gen_rsa_pss(2048);
+    ngx_str_t pem, doc, rs_alg, ps_alg, sig_s;
+    ngx_str_t kid = ngx_string("k");
+    ngx_str_t msg = ngx_string("detached message");
+    nxe_jwx_jwks_t *jwks;
+    u_char *sig;
+    size_t sig_len;
+    ngx_uint_t i;
+#if (OPENSSL_VERSION_NUMBER >= 0x1010105fL)
+    ngx_str_t tp;
+#endif
+
+    ASSERT(pkey != NULL);
+    pem = test_pem_pubkey(pkey, pool);
+    ASSERT(pem.len > 0);
+    doc = make_keyval_doc(&pem, pool);
+    ASSERT(doc.data != NULL);
+    jwks = nxe_jwx_jwks_parse_keyval(&doc, pool);
+    ASSERT(jwks != NULL);
+#if (OPENSSL_VERSION_NUMBER >= 0x1010105fL)
+    /* older releases cannot export an RSA-PSS key, so it has no thumbprint */
+    ASSERT_EQ_INT(nxe_jwx_jwks_thumbprint(jwks, 0, &tp), NGX_OK);
+#endif
+
+    for (i = 0; i < 3; i++) {
+        /* a genuine PSS signature, so only the key family can refuse RS* */
+        ASSERT_EQ_INT(test_sign(pkey, digests[i], 1, 0, msg.data, msg.len,
+                                &sig, &sig_len, pool), NGX_OK);
+        sig_s.data = sig;
+        sig_s.len = sig_len;
+        rs_alg.data = (u_char *) rs[i];
+        rs_alg.len = 5;
+        ps_alg.data = (u_char *) ps[i];
+        ps_alg.len = 5;
+
+        ASSERT_EQ_INT(nxe_jwx_jwks_verify_raw_by_kid(jwks, &kid, &ps_alg,
+                                                     &msg, &sig_s, pool),
+                      NGX_OK);
+        ASSERT_EQ_INT(nxe_jwx_jwks_verify_raw_by_kid(jwks, &kid, &rs_alg,
+                                                     &msg, &sig_s, pool),
+                      NGX_DECLINED);
+#if (OPENSSL_VERSION_NUMBER >= 0x1010105fL)
+        ASSERT_EQ_INT(nxe_jwx_jwks_verify_raw(jwks, &tp, &ps_alg, &msg,
+                                              &sig_s, pool), NGX_OK);
+        ASSERT_EQ_INT(nxe_jwx_jwks_verify_raw(jwks, &tp, &rs_alg, &msg,
+                                              &sig_s, pool), NGX_DECLINED);
+#endif
+    }
+
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
 TEST(verify_raw_str_without_data){
     EVP_PKEY *pkey;
     ngx_str_t jwk, doc, sig_s, tp;
@@ -7630,6 +7687,7 @@ main(void)
     RUN(verify_raw_by_kid_ok);
     RUN(verifiers_reject_decryption_keyset);
     RUN(verify_raw_by_kid_tampered);
+    RUN(verify_raw_rsa_pss_key_rs_alg_declined);
     RUN(verify_raw_str_without_data);
     RUN(verify_raw_by_kid_unknown_kid);
     RUN(verify_raw_by_kid_thumbprint_is_not_a_kid);
