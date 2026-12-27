@@ -283,6 +283,12 @@ are escaped before they are logged.
 - `nxe_jwx_token_alg()` / `nxe_jwx_token_kid()` return the raw values;
   escape them before logging them yourself.
 
+A JSON document that fails to parse or exceeds nxe-json's limits is
+logged with a fixed message that contains none of the input: at
+`NGX_LOG_DEBUG` for token headers, payloads and decrypted JWE content,
+and at `NGX_LOG_ERR` for JWKS / keyval documents and the claims passed
+to `nxe_jwx_encode()`.
+
 ## Known limitations
 
 - JWT header / payload claim strings (e.g. `sub`, `email`) survive
