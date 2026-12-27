@@ -3645,6 +3645,34 @@ TEST(jwe_decrypt_aliased_output){
 }
 
 
+TEST(jwe_decode_aliased_output){
+    static const u_char pt[] = "{\"sub\":\"alias\"}";
+    EVP_PKEY *pkey = test_gen_rsa(2048);
+    nxe_jwx_jwks_t *ks;
+    nxe_jwx_token_t *jwt;
+    ngx_str_t jwk, doc, tok;
+
+    ASSERT(pkey != NULL);
+    jwk = test_jwk_rsa_private(pkey, "r1", "enc", 1, pool);
+    doc = test_jwks_build(&jwk, 1, pool);
+    ks = nxe_jwx_jwks_parse_enc(&doc, pool);
+    ASSERT(ks != NULL);
+
+    tok = test_jwe_build("RSA-OAEP", "A128GCM", "r1", NULL, 0, pkey, pt,
+                         sizeof(pt) - 1, pool);
+    ASSERT(tok.len > 0);
+
+    /* the same descriptor is passed as both token and plaintext */
+    ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, pool, &jwt, &tok), NGX_OK);
+    ASSERT(jwt != NULL);
+    ASSERT(tok.len == sizeof(pt) - 1 && memcmp(tok.data, pt, tok.len) == 0);
+
+    nxe_jwx_jwks_free(ks);
+    EVP_PKEY_free(pkey);
+    return 0;
+}
+
+
 TEST(jwe_rsa_oaep_roundtrip){
     static const char *algs[] = { "RSA-OAEP", "RSA-OAEP-256",
                                   "RSA-OAEP-384", "RSA-OAEP-512" };
@@ -6456,6 +6484,44 @@ TEST(jwe_null_args_error){
     ASSERT_EQ_INT(nxe_jwx_jwe_decode(&no_data, ks, pool, &jwt, NULL),
                   NGX_ERROR);
 
+    /* stale outputs must not survive an argument error */
+    out = tok;
+    ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(NULL, ks, pool, &out), NGX_ERROR);
+    ASSERT(out.data == NULL && out.len == 0);
+
+    out = tok;
+    jwt = (nxe_jwx_token_t *) &tok;
+    ASSERT_EQ_INT(nxe_jwx_jwe_decode(NULL, ks, pool, &jwt, &out), NGX_ERROR);
+    ASSERT(jwt == NULL);
+    ASSERT(out.data == NULL && out.len == 0);
+
+    out = tok;
+    ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, pool, NULL, &out), NGX_ERROR);
+    ASSERT(out.data == NULL && out.len == 0);
+
+    /* an aliased input is checked as it was before the output was cleared */
+    out = no_data;
+    ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&out, ks, pool, &out), NGX_ERROR);
+    ASSERT(out.data == NULL && out.len == 0);
+
+    out = no_data;
+    jwt = (nxe_jwx_token_t *) &tok;
+    ASSERT_EQ_INT(nxe_jwx_jwe_decode(&out, ks, pool, &jwt, &out), NGX_ERROR);
+    ASSERT(jwt == NULL);
+    ASSERT(out.data == NULL && out.len == 0);
+
+    /* a declined token leaves no stale output either */
+    out = tok;
+    ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&tok, ks, pool, &out), NGX_DECLINED);
+    ASSERT(out.data == NULL && out.len == 0);
+
+    out = tok;
+    jwt = (nxe_jwx_token_t *) &tok;
+    ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, pool, &jwt, &out),
+                  NGX_DECLINED);
+    ASSERT(jwt == NULL);
+    ASSERT(out.data == NULL && out.len == 0);
+
     /* an empty token is malformed input, not a caller error */
     ASSERT_EQ_INT(nxe_jwx_jwe_decrypt(&empty, ks, pool, &out), NGX_DECLINED);
     ASSERT_EQ_INT(nxe_jwx_jwe_decode(&empty, ks, pool, &jwt, NULL),
@@ -6473,7 +6539,25 @@ TEST(encode_null_args_rejected){
     ngx_str_t rs = ngx_string("RS256");
     ngx_str_t alg_no_data = { 4, NULL };
     ngx_str_t key_no_data = { 32, NULL };
+    ngx_str_t kid_no_data = { 2, NULL };
     ngx_str_t out;
+
+    /* nxe-json would refuse this too, so only the result is checked */
+    ASSERT_EQ_INT(nxe_jwx_encode(pool, &alg_s, &kid_no_data, &claims, &key,
+                                 &out),
+                  NGX_ERROR);
+
+    /* a refusal after the argument check leaves no stale output either */
+    out = claims;
+    ASSERT_EQ_INT(nxe_jwx_encode(pool, &rs, NULL, &claims, &key, &out),
+                  NGX_ERROR);
+    ASSERT(out.data == NULL && out.len == 0);
+
+    /* nor does a refusal by the argument check */
+    out = claims;
+    ASSERT_EQ_INT(nxe_jwx_encode(pool, &alg_s, NULL, &claims, NULL, &out),
+                  NGX_ERROR);
+    ASSERT(out.data == NULL && out.len == 0);
 
     ASSERT_EQ_INT(nxe_jwx_encode(NULL, &alg_s, NULL, &claims, &key, &out),
                   NGX_ERROR);
@@ -7201,6 +7285,26 @@ TEST(parse_log_key_documents){
 }
 
 
+TEST(encode_claims_without_data_silent){
+    ngx_str_t alg = ngx_string("HS256");
+    ngx_str_t key = ngx_string("0123456789abcdef0123456789abcdef");
+    ngx_str_t claims = { 11, NULL };
+    log_capture_t c;
+    ngx_str_t out;
+
+    /*
+     * nxe-json would refuse these claims too, but with a log line: silence
+     * shows that the argument check did.
+     */
+    ASSERT(log_capture_start(&c) == 0);
+    ASSERT_EQ_INT(nxe_jwx_encode(c.pool, &alg, NULL, &claims, &key, &out),
+                  NGX_ERROR);
+    log_capture_stop(&c);
+    ASSERT(c.text[0] == '\0');
+    return 0;
+}
+
+
 TEST(parse_log_encode_claims){
     static const char *bad[] = { BROKEN_JSON, DEEP_JSON };
     ngx_str_t alg = ngx_string("RS256");
@@ -7459,6 +7563,7 @@ main(void)
     RUN(jwe_rsa_oaep_roundtrip);
     RUN(jwe_rsa_oaep_short_encrypted_key_rejected);
     RUN(jwe_decrypt_aliased_output);
+    RUN(jwe_decode_aliased_output);
     RUN(jwe_rsa_tamper_rejected);
     RUN(jwe_rsa_wrong_key_rejected);
     RUN(jwe_rsa_kid_policy);
@@ -7583,6 +7688,7 @@ main(void)
     RUN(parse_log_jwe_header);
     RUN(parse_log_jwe_plaintext);
     RUN(parse_log_key_documents);
+    RUN(encode_claims_without_data_silent);
     RUN(parse_log_encode_claims);
 
     /* version */
