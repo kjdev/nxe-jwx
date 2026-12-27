@@ -289,6 +289,13 @@ logged with a fixed message that contains none of the input: at
 and at `NGX_LOG_ERR` for JWKS / keyval documents and the claims passed
 to `nxe_jwx_encode()`.
 
+Other rejections of a token are not limited to `NGX_LOG_DEBUG`.
+In `nxe_jwx_decode()`, a malformed or oversized token, and a header or payload that is valid JSON but not an object, are logged at `NGX_LOG_ERR`.
+So are a missing or unsupported `alg`, a missing signature and an unusable `kid` in `nxe_jwx_jws_verify()`, and, in `nxe_jwx_jwe_decode()`, an empty plaintext or one that is valid JSON but not an object.
+When no key decrypts a JWE and the RSA trial limit caused keys to be skipped, that is logged at `NGX_LOG_INFO`.
+With `NXE_JWX_HAVE_HMAC`, an `oct` key shorter than the hash output is logged at `NGX_LOG_WARN` each time it is tried for an HS* token.
+Unauthenticated requests can grow the error log this way.
+
 ## Known limitations
 
 - JWT header / payload claim strings (e.g. `sub`, `email`) survive

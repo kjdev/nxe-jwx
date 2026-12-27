@@ -66,9 +66,12 @@
  *                 (a decode-layer invariant violation, not an auth
  *                 failure).
  *
- * Errors are logged via pool->log; details that would aid an
- * attacker (specific key tried, exact failure reason) are kept at
- * NGX_LOG_DEBUG level.
+ * Errors are logged via pool->log.  A token refused before any key is
+ * tried (no "alg", "none" or an unsupported "alg", no signature, an
+ * unusable "kid") is logged at NGX_LOG_ERR, so unauthenticated requests
+ * can grow the error log.  Which key was tried and why it failed are
+ * not logged, apart from a NGX_LOG_WARN for an oct key shorter than the
+ * HS* hash output and the NGX_LOG_ERR for internal errors noted above.
  */
 ngx_int_t nxe_jwx_jws_verify(const nxe_jwx_token_t *token,
     const nxe_jwx_jwks_t *jwks, ngx_pool_t *pool);
@@ -195,10 +198,17 @@ ngx_int_t nxe_jwx_jwks_verify_raw_by_kid(const nxe_jwx_jwks_t *jwks,
  * Return value:
  *   NGX_OK     `out` holds the signed token.
  *   NGX_ERROR  NULL or empty required argument (pool, alg, claims, key,
- *              out), alg / key without data, unknown/forbidden alg,
+ *              out), alg / claims / key without data, kid with a length
+ *              but no data, unknown/forbidden alg,
  *              key/claims format error, key that does not match the alg
  *              or is refused by the rules above, or any crypto/allocation
  *              failure.
+ *
+ * On failure *out is empty whenever "out" is not NULL.
+ *
+ * "out" must not be the same object as "alg", "kid", "claims" or "key",
+ * because it is cleared first (passed as "kid", the token is signed
+ * without one).
  *
  * Unlike the verify side there is no NGX_DECLINED: issuing is performed
  * by the operator's own code, so failure modes are not an oracle and

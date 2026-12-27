@@ -62,6 +62,9 @@
  *                 primitive (cipher context, HMAC, random CEK fallback)
  *                 that could not run
  *
+ * On any return value other than NGX_OK, *plaintext is empty whenever
+ * "plaintext" is not NULL.
+ *
  * The plaintext is not wiped on success; the caller owns it.
  *
  * NGX_OK does NOT authenticate the sender.  With RSA-OAEP anyone who
@@ -92,6 +95,9 @@ ngx_int_t nxe_jwx_jwe_decrypt(const ngx_str_t *token,
  * the plaintext and yields NGX_ERROR, whereas a failure reported by the
  * token builder (including its own allocation failure) is NGX_DECLINED,
  * as it does not report its cause.
+ *
+ * On any return value other than NGX_OK, *out is NULL and *plaintext is
+ * empty, for each of the two that is not NULL.
  *
  * A nested JWT (cty "JWT" or "application/jwt", compared case-
  * insensitively) is rejected here with NGX_DECLINED, even when its
