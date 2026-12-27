@@ -70,6 +70,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Stop JSON parse failures from writing fragments of the input,
+  including key material, to the error log
+  - Token headers, payloads and decrypted JWE content that fail to parse
+    are logged at `NGX_LOG_DEBUG` instead of `NGX_LOG_ERR`, so
+    unauthenticated requests no longer grow the error log this way
 - Escape and truncate `alg`, `kid`, `crv` and `kty` values before logging
   them
   - A token or key document containing line breaks could forge log lines
