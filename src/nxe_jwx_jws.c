@@ -1228,16 +1228,19 @@ nxe_jwx_encode(ngx_pool_t *pool, const ngx_str_t *alg, const ngx_str_t *kid,
     ngx_int_t rc = NGX_ERROR;
     u_char *p;
 
+    if (out != NULL) {
+        out->data = NULL;
+        out->len = 0;
+    }
+
     if (pool == NULL || alg == NULL || alg->data == NULL || claims == NULL
-        || key == NULL || key->data == NULL || out == NULL
+        || claims->data == NULL || key == NULL || key->data == NULL
+        || out == NULL || (kid != NULL && kid->data == NULL && kid->len > 0)
         || alg->len == 0 || claims->len == 0 || key->len == 0)
     {
         return NGX_ERROR;
     }
     log = nxe_jwx_log(pool);
-
-    out->data = NULL;
-    out->len = 0;
 
     if (claims->len > NXE_JWX_MAX_JWT_SIZE) {
         ngx_log_error(NGX_LOG_ERR, log, 0,

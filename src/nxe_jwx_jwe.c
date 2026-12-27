@@ -752,19 +752,23 @@ nxe_jwx_jwe_decrypt(const ngx_str_t *token, const nxe_jwx_jwks_t *keys,
     ngx_uint_t i, n, rsa_trials = 0;
     ngx_flag_t kid_matched = 0, has_kid;
     ngx_int_t rc;
-    ngx_str_t in;
+    ngx_str_t in = ngx_null_string;
 
-    if (token == NULL || (token->data == NULL && token->len > 0)
+    /* token and plaintext may alias: read the input before clearing */
+    if (token != NULL) {
+        in = *token;
+    }
+
+    if (plaintext != NULL) {
+        plaintext->data = NULL;
+        plaintext->len = 0;
+    }
+
+    if (token == NULL || (in.data == NULL && in.len > 0)
         || keys == NULL || pool == NULL || plaintext == NULL)
     {
         return NGX_ERROR;
     }
-
-    /* token and plaintext may alias: read the input before clearing */
-    in = *token;
-
-    plaintext->data = NULL;
-    plaintext->len = 0;
 
     if (!nxe_jwx_jwks_for_enc(keys)) {
         ngx_log_error(NGX_LOG_DEBUG, log, 0,
@@ -835,19 +839,24 @@ nxe_jwx_jwe_decode(const ngx_str_t *token, const nxe_jwx_jwks_t *keys,
     size_t hlen, elen;
     ngx_int_t rc;
     nxe_jwx_token_t *jwx;
-    ngx_str_t in;
-
-    if (out == NULL || token == NULL) {
-        return NGX_ERROR;
-    }
-    *out = NULL;
+    ngx_str_t in = ngx_null_string;
 
     /* token and plaintext may alias: read the input before clearing */
-    in = *token;
+    if (token != NULL) {
+        in = *token;
+    }
+
+    if (out != NULL) {
+        *out = NULL;
+    }
 
     if (plaintext != NULL) {
         plaintext->data = NULL;
         plaintext->len = 0;
+    }
+
+    if (out == NULL || token == NULL) {
+        return NGX_ERROR;
     }
 
     rc = nxe_jwx_jwe_decrypt(&in, keys, pool, &plain);
