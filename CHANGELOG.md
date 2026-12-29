@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING**: Return `NGX_ABORT` instead of `NGX_DECLINED` from
+  `nxe_jwx_jwe_decode()` when the token was decrypted but its plaintext is
+  refused (not a JSON object, or a `cty` of a nested JWT or of a non-string
+  type)
+  - Callers can tell that trying other keys cannot help
+  - Callers must treat `NGX_ABORT` as a rejection of the token
+
 ## [0.7.0] - 2026-12-28
 
 ### Added
