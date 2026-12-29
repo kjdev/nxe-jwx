@@ -104,6 +104,9 @@ See [`src/nxe_jwx.h`](src/nxe_jwx.h) and the subheaders for details.
 
 Status-returning APIs follow the three-value contract
 `NGX_OK` / `NGX_DECLINED` / `NGX_ERROR`.
+The exception is `nxe_jwx_jwe_decode`, which also returns `NGX_ABORT`
+when the token was decrypted but its plaintext is refused.
+That is a rejection of the token, not an internal failure.
 For the verification entry points (`nxe_jwx_jws_verify`,
 `nxe_jwx_jwks_verify_raw`, `nxe_jwx_jwks_verify_raw_by_kid`), callers
 should treat `NGX_DECLINED` as an
@@ -212,6 +215,9 @@ verifier:
   The unwrapped CEK length must match `enc`.
 - All failures (malformed token, unsupported algorithm, no usable key,
   authentication failure) collapse to `NGX_DECLINED`.
+  `nxe_jwx_jwe_decode` returns `NGX_ABORT` instead when decryption
+  succeeded but the plaintext is not an acceptable claims set, so that
+  callers know other keys cannot help.
   `NGX_ERROR` is reserved for invalid arguments (a required argument is
   `NULL`, or `token` has a length but no data) and for internal failures
   (allocation failure, or a crypto primitive that could not run) in
@@ -220,7 +226,7 @@ verifier:
   An allocation failure while parsing the header JSON is reported as
   `NGX_DECLINED`.
   `nxe_jwx_jwe_decode` reports a token-build failure (including
-  allocation failure inside `nxe_jwx_decode`) as `NGX_DECLINED`.
+  allocation failure inside `nxe_jwx_decode`) as `NGX_ABORT`.
 - The decryption and verification keysets are not interchangeable:
   decryption accepts only a keyset from `nxe_jwx_jwks_parse_enc`, and
   `nxe_jwx_jws_verify` / `nxe_jwx_jwks_verify_raw` / `_by_kid` reject
@@ -230,8 +236,9 @@ verifier:
   `nxe_jwx_jwe_decode` wipes it unless a `plaintext` output is given.
 - The token from `nxe_jwx_jwe_decode` carries no signature and must not
   be passed to `nxe_jwx_jws_verify`.
-  A nested JWT (`cty: JWT` or `application/jwt`) is rejected; use
-  `nxe_jwx_jwe_decrypt`, then `nxe_jwx_decode` and `nxe_jwx_jws_verify`.
+  A nested JWT (`cty: JWT` or `application/jwt`) is rejected with
+  `NGX_ABORT`; use `nxe_jwx_jwe_decrypt`, then `nxe_jwx_decode` and
+  `nxe_jwx_jws_verify`.
 - Successful decryption does not authenticate the sender: with
   `RSA-OAEP*` anyone holding the public key can produce a valid JWE.
   Do not treat decrypted claims as a verified identity; when the issuer
