@@ -90,23 +90,32 @@ ngx_int_t nxe_jwx_jwe_decrypt(const ngx_str_t *token,
  * (pool-allocated); otherwise they are wiped.
  *
  * Return values are those of nxe_jwx_jwe_decrypt() ("out" must not be
- * NULL either; "plaintext" may be), and the same caveat applies: the
- * claims are not sender-authenticated.  A plaintext that is not a JSON
- * object yields NGX_DECLINED; a parse failure, including exceeding
- * nxe-json's limits, is logged at NGX_LOG_DEBUG, while an empty
- * plaintext and valid JSON of another type are logged at NGX_LOG_ERR.
- * Failing to allocate the intermediate buffer after decryption wipes
- * the plaintext and yields NGX_ERROR, whereas a failure reported by the
- * token builder (including its own allocation failure) is NGX_DECLINED,
- * as it does not report its cause.
+ * NULL either; "plaintext" may be), plus:
+ *
+ *   NGX_ABORT     the token was decrypted, but the plaintext is refused as
+ *                 a claims set, so trying other keys cannot help.
+ *
+ * The claims are not sender-authenticated, as with decryption.  NGX_ABORT
+ * is returned for a plaintext that is not a JSON object; a parse failure,
+ * including exceeding nxe-json's limits, is logged at NGX_LOG_DEBUG, while
+ * an empty plaintext and valid JSON of another type are logged at
+ * NGX_LOG_ERR.  A failure reported by the token builder (including its own
+ * allocation failure) is NGX_ABORT too, as it does not report its cause,
+ * whereas failing to allocate the intermediate buffer after decryption
+ * yields NGX_ERROR.  The plaintext is wiped in all these cases.
+ *
+ * NGX_ABORT is reachable only after decryption, including its
+ * authentication, has succeeded, so it tells nothing about why a token
+ * could not be decrypted.
  *
  * On any return value other than NGX_OK, *out is NULL and *plaintext is
  * empty, for each of the two that is not NULL.
  *
  * A nested JWT (cty "JWT" or "application/jwt", compared case-
- * insensitively) is rejected here with NGX_DECLINED, even when its
- * plaintext happens to be a JSON object.  Use nxe_jwx_jwe_decrypt() and
- * pass the plaintext to nxe_jwx_decode() and nxe_jwx_jws_verify().
+ * insensitively), or a cty that is not a string, is refused with NGX_ABORT,
+ * even when the plaintext happens to be a JSON object.  Use
+ * nxe_jwx_jwe_decrypt() and pass the plaintext to nxe_jwx_decode() and
+ * nxe_jwx_jws_verify().
  */
 ngx_int_t nxe_jwx_jwe_decode(const ngx_str_t *token,
     const nxe_jwx_jwks_t *keys, ngx_pool_t *pool, nxe_jwx_token_t **out,

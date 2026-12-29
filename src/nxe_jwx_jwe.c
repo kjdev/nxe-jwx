@@ -867,7 +867,8 @@ nxe_jwx_jwe_decode(const ngx_str_t *token, const nxe_jwx_jwks_t *keys,
     /* decrypt succeeded, so the first segment is a valid header */
     dot = memchr(in.data, '.', in.len);
     if (dot == NULL) {
-        return NGX_DECLINED;
+        OPENSSL_cleanse(plain.data, plain.len);
+        return NGX_ABORT;
     }
     hlen = (size_t) (dot - in.data);
     elen = ngx_base64_encoded_length(plain.len);
@@ -894,7 +895,7 @@ nxe_jwx_jwe_decode(const ngx_str_t *token, const nxe_jwx_jwks_t *keys,
         || !nxe_json_is_object(nxe_jwx_token_payload(jwx)))
     {
         OPENSSL_cleanse(plain.data, plain.len);
-        return NGX_DECLINED;
+        return NGX_ABORT;
     }
 
     /*
@@ -915,7 +916,7 @@ nxe_jwx_jwe_decode(const ngx_str_t *token, const nxe_jwx_jwks_t *keys,
                 == 0)))
     {
         OPENSSL_cleanse(plain.data, plain.len);
-        return NGX_DECLINED;
+        return NGX_ABORT;
     }
 
     *out = jwx;
