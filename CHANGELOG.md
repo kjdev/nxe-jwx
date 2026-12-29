@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
 ### Changed
 
 - **BREAKING**: Return `NGX_ABORT` instead of `NGX_DECLINED` from

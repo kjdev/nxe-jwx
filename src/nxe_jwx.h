@@ -45,8 +45,8 @@
  *
  * nxe_jwx_version is major * 1000000 + minor * 1000 + patch.
  */
-#define nxe_jwx_version  7000
-#define NXE_JWX_VERSION  "0.7.0"
+#define nxe_jwx_version  8000
+#define NXE_JWX_VERSION  "0.8.0"
 
 
 /* === DoS / size limits === */
