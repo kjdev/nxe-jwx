@@ -30,6 +30,7 @@ typedef intptr_t ngx_flag_t;
 #define NGX_OK          0
 #define NGX_ERROR       (-1)
 #define NGX_DECLINED    (-5)
+#define NGX_ABORT       (-6)
 
 #define NGX_MAX_INT_T_VALUE  INTPTR_MAX
 

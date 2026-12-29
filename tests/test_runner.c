@@ -4245,7 +4245,7 @@ TEST(jwe_rsa_decode_claims){
     ASSERT_EQ_INT((int) plain.len, (int) (sizeof(arr) - 1));
     ASSERT(memcmp(plain.data, arr, plain.len) == 0);
     ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, pool, &jwt, &plain),
-                  NGX_DECLINED);
+                  NGX_ABORT);
     ASSERT(jwt == NULL);
     ASSERT(plain.data == NULL && plain.len == 0);
     nxe_jwx_jwks_free(ks);
@@ -4547,7 +4547,7 @@ TEST(jwe_decode_claims){
     ASSERT_EQ_INT((int) plain.len, (int) (sizeof(arr) - 1));
     ASSERT(memcmp(plain.data, arr, plain.len) == 0);
     ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, pool, &jwt, &plain),
-                  NGX_DECLINED);
+                  NGX_ABORT);
     ASSERT(jwt == NULL);
     ASSERT(plain.data == NULL && plain.len == 0);
     nxe_jwx_jwks_free(ks);
@@ -4589,7 +4589,7 @@ TEST(jwe_decode_rejects_nested_jwt_cty){
         plain.len = 5;
         jwt = ok_jwt;
         ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, pool, &jwt, &plain),
-                      NGX_DECLINED);
+                      NGX_ABORT);
         ASSERT(jwt == NULL);
         ASSERT(plain.data == NULL && plain.len == 0);
         /* raw decryption stays available for nested tokens */
@@ -4609,7 +4609,7 @@ TEST(jwe_decode_rejects_nested_jwt_cty){
     ASSERT(memcmp(plain.data, pt, plain.len) == 0);
     jwt = ok_jwt;
     ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, pool, &jwt, NULL),
-                  NGX_DECLINED);
+                  NGX_ABORT);
     ASSERT(jwt == NULL);
 
     nxe_jwx_jwks_free(ks);
@@ -7289,7 +7289,7 @@ TEST(parse_log_jwe_plaintext){
 
         ASSERT(log_capture_start(&c) == 0);
         ASSERT_EQ_INT(nxe_jwx_jwe_decode(&tok, ks, c.pool, &jwt, NULL),
-                      NGX_DECLINED);
+                      NGX_ABORT);
         log_capture_stop(&c);
 
         ASSERT(log_capture_is_clean(&c));
